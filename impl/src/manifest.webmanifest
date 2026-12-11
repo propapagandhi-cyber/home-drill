@@ -1,0 +1,9 @@
+{
+  "name": "おうちドリル",
+  "short_name": "おうちドリル",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#faf8f5",
+  "theme_color": "#4f86c6",
+  "lang": "ja"
+}
