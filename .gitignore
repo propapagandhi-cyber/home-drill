@@ -1,0 +1,6 @@
+# Local scratch / private exports (never commit family data or tokens)
+*.import.json
+*.local.json
+.DS_Store
+Thumbs.db
+node_modules/
