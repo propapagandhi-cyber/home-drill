@@ -25,14 +25,20 @@
     defaultQuestionCount: 10,
     minQuestionCount: 5,
     maxQuestionCount: 20,
-    // Spaced-repetition review intervals (days)
-    reviewIntervals: {
-      streak1: 1,
-      streak2: 3,
-      mastered: 14,
-      wrong: 1,
+    // Adaptive spaced-repetition schedule (assumes wrong words are practiced 5x on the same sheet)
+    reviewSchedule: {
+      masteredDays: 30,
+      maxReviewRatio: 0.6, // Up to 60% of a sheet (6/10) reserved for review while unseen items remain
+      tiers: {
+        0: { wrongDays: 3, correctSteps: [7], masteredStreak: 2 },          // Never missed: 7d -> mastered
+        1: { wrongDays: 3, correctSteps: [7, 14], masteredStreak: 3 },      // 1 miss: 3d -> 7d -> 14d -> mastered
+        2: { wrongDays: 2, correctSteps: [4, 10], masteredStreak: 3 },      // 2 misses: 2d -> 4d -> 10d -> mastered
+        3: { wrongDays: 1, correctSteps: [2, 5, 14], masteredStreak: 4 },   // 3+ misses (weak): 1d -> 2d -> 5d -> 14d -> mastered
+      },
     },
-    masteredStreak: 3,
+    // Bottom free-form 5x practice grid on test sheets (12 cols x 5 rows = 60 cells)
+    practiceGridCols: 12,
+    practiceGridRows: 5,
     // Graded photo compression settings (target ~100-150 KB JPEG)
     imageMaxLongEdge: 1280,
     imageJpegQuality: 0.72,

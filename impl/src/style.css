@@ -302,7 +302,7 @@ input:focus, select:focus, textarea:focus {
   padding: 10mm;
   display: flex;
   flex-direction: column;
-  gap: 5mm;
+  gap: 3mm;
   font-family: "Klee One", "BIZ UDMincho", "Yu Mincho", "Hiragino Mincho ProN", "MS PMincho", serif;
 }
 
@@ -310,79 +310,79 @@ input:focus, select:focus, textarea:focus {
   display: flex;
   align-items: stretch;
   justify-content: space-between;
-  gap: 4mm;
+  gap: 3.5mm;
   border-bottom: 1.5pt solid #222;
-  padding-bottom: 3.5mm;
+  padding-bottom: 2.5mm;
 }
 .sheet-meta {
   flex: 1;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 2.5mm;
+  gap: 2mm;
 }
 .sheet-title-row {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 3mm;
+  gap: 2.5mm;
 }
 .sheet-title {
   margin: 0;
-  font-size: 17pt;
+  font-size: 16pt;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
 }
 .sheet-mode-tag {
-  font-size: 9.5pt;
+  font-size: 9pt;
   border: 1pt solid #333;
   border-radius: 3mm;
-  padding: 0.5mm 2.5mm;
+  padding: 0.4mm 2.2mm;
   font-family: "BIZ UDPGothic", "Yu Gothic UI", sans-serif;
 }
 .sheet-sub {
-  font-size: 9pt;
+  font-size: 8.5pt;
   color: #444;
   font-family: "BIZ UDPGothic", "Yu Gothic UI", sans-serif;
 }
 .sheet-fields {
   display: flex;
   align-items: flex-end;
-  gap: 5mm;
-  font-size: 11.5pt;
+  gap: 4mm;
+  font-size: 11pt;
 }
 .sheet-date { white-space: nowrap; }
 .sheet-name {
   flex: 1;
   border-bottom: 1pt solid #222;
-  padding-bottom: 1mm;
-  min-width: 55mm;
+  padding-bottom: 0.8mm;
+  min-width: 52mm;
 }
 .sheet-score-box {
-  width: 28mm;
+  width: 26mm;
   border: 1.5pt solid #222;
   border-radius: 2mm;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 1.5mm 2mm;
+  padding: 1.2mm 1.5mm;
   font-family: "BIZ UDPGothic", "Yu Gothic UI", sans-serif;
 }
-.sheet-score-label { font-size: 8.5pt; color: #333; }
-.sheet-score-val { font-size: 13pt; font-weight: 700; margin-top: 2mm; }
+.sheet-score-label { font-size: 8pt; color: #333; }
+.sheet-score-val { font-size: 12pt; font-weight: 700; margin-top: 1.5mm; }
 
 .sheet-qr-box {
-  width: 30mm;
+  width: 28mm;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1mm;
+  gap: 0.8mm;
 }
 .sheet-qr-svg {
-  width: 27mm;
-  height: 27mm;
+  width: 25mm;
+  height: 25mm;
   display: block;
 }
 .sheet-qr-svg svg {
@@ -392,7 +392,7 @@ input:focus, select:focus, textarea:focus {
 }
 .sheet-print-id {
   font-family: "Consolas", "Courier New", monospace;
-  font-size: 8.5pt;
+  font-size: 8pt;
   font-weight: 700;
   letter-spacing: 0.08em;
 }
@@ -403,7 +403,7 @@ input:focus, select:focus, textarea:focus {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 5mm;
+  gap: 3mm;
 }
 .sheet-row {
   flex: 1;
@@ -412,49 +412,50 @@ input:focus, select:focus, textarea:focus {
   justify-content: space-between;
   border: 1pt solid #bbb;
   border-radius: 2mm;
-  padding: 3.5mm 2mm;
-  gap: 1.5mm;
+  padding: 2.5mm 1mm;
+  gap: 0.5mm;
 }
 .q-col {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   border-left: 0.6pt dashed #d8d8d8;
-  padding: 0 1.2mm;
+  padding: 0 0.8mm;
   min-width: 0;
 }
 .q-col:last-child { border-left: none; }
 
 .q-top {
   display: flex;
-  flex-direction: row-reverse;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 1.5mm;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1mm;
   width: 100%;
   flex: 1;
+  min-height: 0;
 }
 .q-num {
   font-family: "BIZ UDPGothic", "Yu Gothic UI", sans-serif;
-  font-size: 9pt;
+  font-size: 8.5pt;
   font-weight: 700;
   color: #333;
-  line-height: 1.2;
+  line-height: 1.1;
 }
 .q-prompt {
   writing-mode: vertical-rl;
   text-orientation: upright;
-  font-size: 13pt;
-  line-height: 1.45;
-  letter-spacing: 0.08em;
-  max-height: 62mm;
+  font-size: 11.2pt;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  max-height: 78mm;
 }
 .q-prompt .q-target {
   font-weight: 700;
   border-right: 1.4pt solid #111;
-  padding-right: 0.8mm;
+  padding-right: 0.7mm;
   margin-bottom: 0.4mm;
 }
 
@@ -462,14 +463,16 @@ input:focus, select:focus, textarea:focus {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2mm;
+  justify-content: flex-start;
+  gap: 1.1mm;
   margin-top: 2mm;
+  min-height: 46mm; /* aligns first answer box horizontally across all 10 columns */
 }
 .kanji-box {
   position: relative;
-  width: 21mm;
-  height: 21mm;
-  border: 1.2pt solid #222;
+  width: 14.2mm;
+  height: 14.2mm;
+  border: 1.1pt solid #222;
   background: #fff;
   display: flex;
   align-items: center;
@@ -485,49 +488,131 @@ input:focus, select:focus, textarea:focus {
 }
 .kanji-box::before {
   left: 0; right: 0; top: 50%;
-  border-top: 0.6pt dashed #9a9a9a;
+  border-top: 0.5pt dashed #a0a0a0;
 }
 .kanji-box::after {
   top: 0; bottom: 0; left: 50%;
-  border-left: 0.6pt dashed #9a9a9a;
+  border-left: 0.5pt dashed #a0a0a0;
 }
 .kanji-box.trace-guide {
-  border-color: #666;
+  border-color: #777;
 }
 .kanji-box .guide-char {
   position: relative;
   z-index: 1;
-  font-size: 16mm;
+  font-size: 11.2mm;
   line-height: 1;
-  color: #c8c8c8;
+  color: #c6c6c6;
   user-select: none;
+}
+
+/* Trace mode: 2 rows x 5 cols, side-by-side (right = guide, left = practice) */
+.trace-pair {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2mm;
+  margin-top: 1.5mm;
+}
+.trace-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1mm;
 }
 .trace-label {
   font-family: "BIZ UDPGothic", sans-serif;
   font-size: 7pt;
-  color: #666;
-  margin-bottom: -1.5mm;
+  color: #555;
+  line-height: 1.1;
 }
 
-/* Dense adjustments when > 10 questions or trace mode */
-.print-sheet.mode-trace .q-prompt { max-height: 58mm; font-size: 11pt; letter-spacing: 0.04em; line-height: 1.35; }
-.print-sheet.mode-trace .q-boxes { gap: 1.2mm; margin-top: 1.5mm; }
-.print-sheet.mode-trace .kanji-box { width: 16mm; height: 16mm; }
-.print-sheet.mode-trace .kanji-box .guide-char { font-size: 12.2mm; }
+.print-sheet.mode-trace .q-top { flex: 0 1 auto; }
+.print-sheet.mode-trace .q-prompt { max-height: 48mm; font-size: 11pt; }
+.print-sheet.mode-trace .q-boxes { min-height: 0; margin-top: 1.5mm; }
+.print-sheet.mode-trace .kanji-box { width: 14.5mm; height: 14.5mm; }
+.print-sheet.mode-trace .kanji-box .guide-char { font-size: 11.4mm; }
 
-.print-sheet.dense-md .q-prompt { font-size: 11pt; }
-.print-sheet.dense-md .kanji-box { width: 16mm; height: 16mm; }
-.print-sheet.dense-md .kanji-box .guide-char { font-size: 12mm; }
+/* Multi-row dense adjustments (>10 questions in test mode) */
+.print-sheet.layout-2row .q-prompt { max-height: 52mm; font-size: 10.5pt; }
+.print-sheet.layout-2row .q-boxes { min-height: 39mm; }
+.print-sheet.layout-2row .kanji-box { width: 12.2mm; height: 12.2mm; }
+.print-sheet.layout-2row.dense-hi .q-prompt { font-size: 9.2pt; letter-spacing: 0.02em; }
+.print-sheet.layout-2row.dense-hi .kanji-box { width: 11.2mm; height: 11.2mm; }
 
-.print-sheet.dense-hi .q-prompt { font-size: 9.5pt; letter-spacing: 0.03em; }
-.print-sheet.dense-hi .kanji-box { width: 13mm; height: 13mm; }
-.print-sheet.dense-hi .kanji-box .guide-char { font-size: 9.5mm; }
+/* Bottom 60-cell Free Practice Grid (12 cols x 5 rows) */
+.practice-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5mm;
+  border-top: 1.2pt solid #444;
+  padding-top: 2mm;
+}
+.practice-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-family: "BIZ UDPGothic", "Yu Gothic UI", sans-serif;
+}
+.practice-title {
+  font-size: 10pt;
+  font-weight: 700;
+  color: #222;
+}
+.practice-note {
+  font-size: 8pt;
+  color: #555;
+}
+.practice-grid-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 1mm;
+}
+.practice-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  border-top: 1pt solid #333;
+  border-left: 1pt solid #333;
+}
+.practice-cell {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-right: 0.8pt solid #444;
+  border-bottom: 0.8pt solid #444;
+  background: #fff;
+}
+.practice-cell::before,
+.practice-cell::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+.practice-cell::before {
+  left: 0; right: 0; top: 50%;
+  border-top: 0.45pt dashed #b4b4b4;
+}
+.practice-cell::after {
+  top: 0; bottom: 0; left: 50%;
+  border-left: 0.45pt dashed #b4b4b4;
+}
+.practice-rownums {
+  width: 4.5mm;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  align-items: center;
+  font-family: "BIZ UDPGothic", sans-serif;
+  font-size: 7.5pt;
+  color: #777;
+}
 
 .sheet-footer {
   display: flex;
   justify-content: space-between;
   font-family: "BIZ UDPGothic", sans-serif;
-  font-size: 8pt;
+  font-size: 7.5pt;
   color: #555;
 }
 
@@ -644,10 +729,11 @@ input:focus, select:focus, textarea:focus {
   color: var(--bad);
 }
 .ans-kanji {
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 700;
-  min-width: 44px;
+  min-width: 72px;
   text-align: center;
+  white-space: nowrap;
   font-family: "BIZ UDMincho", "Yu Mincho", serif;
 }
 .ans-body { flex: 1; min-width: 0; }
