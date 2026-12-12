@@ -454,8 +454,8 @@ input:focus, select:focus, textarea:focus {
 .q-prompt .q-target {
   font-weight: 700;
   border-right: 1.4pt solid #111;
-  padding-right: 0.7mm;
-  margin-right: -0.7mm;
+  padding-right: 0.8mm;
+  margin-bottom: 0.4mm;
 }
 
 .q-boxes {
@@ -510,9 +510,10 @@ input:focus, select:focus, textarea:focus {
 }
 
 /* Dense adjustments when > 10 questions or trace mode */
-.print-sheet.mode-trace .q-prompt { max-height: 46mm; font-size: 12pt; }
-.print-sheet.mode-trace .kanji-box { width: 17.5mm; height: 17.5mm; }
-.print-sheet.mode-trace .kanji-box .guide-char { font-size: 13.5mm; }
+.print-sheet.mode-trace .q-prompt { max-height: 58mm; font-size: 11pt; letter-spacing: 0.04em; line-height: 1.35; }
+.print-sheet.mode-trace .q-boxes { gap: 1.2mm; margin-top: 1.5mm; }
+.print-sheet.mode-trace .kanji-box { width: 16mm; height: 16mm; }
+.print-sheet.mode-trace .kanji-box .guide-char { font-size: 12.2mm; }
 
 .print-sheet.dense-md .q-prompt { font-size: 11pt; }
 .print-sheet.dense-md .kanji-box { width: 16mm; height: 16mm; }
@@ -667,6 +668,8 @@ input:focus, select:focus, textarea:focus {
   font-size: 28px;
   font-weight: 800;
   color: var(--stamp);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .chip-row {
