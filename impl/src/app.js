@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.0（2026-12-12）';
+  const VERSION = '1.1（2026-12-12）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -522,6 +522,7 @@
     }
     view = 'grade';
     renderAll();
+    window.scrollTo(0, 0);
   }
 
   function lookupPrintByInput(rawInput) {
@@ -634,6 +635,7 @@
     gradeSession = null;
     view = 'album';
     renderAll();
+    window.scrollTo(0, 0);
   }
 
   // ---------- QR Scanner Modal (native BarcodeDetector + graceful fallback) ----------
@@ -1701,6 +1703,7 @@
       view = btn.dataset.view;
       if (view === 'print' && !currentSheet) currentSheet = buildSheet(printOpts);
       renderAll();
+      window.scrollTo(0, 0);
     });
   }
   $('modal-backdrop').addEventListener('click', closeModal);
