@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.1（2026-12-12）';
+  const VERSION = '1.2（2026-12-12）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -638,9 +638,11 @@
     window.scrollTo(0, 0);
   }
 
-  // ---------- QR Scanner Modal (native BarcodeDetector + graceful fallback) ----------
+  // ---------- QR Scanner Modal (BarcodeDetector + vendored jsQR for iPad Safari + photo fallback) ----------
   let activeStream = null;
+  let qrScanTimer = 0;
   function closeModal() {
+    if (qrScanTimer) { clearTimeout(qrScanTimer); qrScanTimer = 0; }
     if (activeStream) {
       for (const tr of activeStream.getTracks()) tr.stop();
       activeStream = null;
@@ -649,10 +651,39 @@
     $('modal-panel').textContent = '';
   }
 
+  /** Decodes a QR code from an image element using vendored jsQR (checks full frame, then top-right crop). */
+  function decodeQrFromImage(img) {
+    if (typeof window.jsQR !== 'function') return '';
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const tryRegion = (sx, sy, sw, sh, maxDim) => {
+      const scale = Math.min(1, maxDim / Math.max(sw, sh));
+      const w = Math.max(1, Math.round(sw * scale));
+      const hPx = Math.max(1, Math.round(sh * scale));
+      canvas.width = w;
+      canvas.height = hPx;
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, hPx);
+      const imgData = ctx.getImageData(0, 0, w, hPx);
+      const res = window.jsQR(imgData.data, w, hPx, { inversionAttempts: 'attemptBoth' });
+      return res && res.data ? res.data : '';
+    };
+    const nw = img.naturalWidth || img.width;
+    const nh = img.naturalHeight || img.height;
+    if (!nw || !nh) return '';
+    // 1. Full image (works when QR fills frame or is clearly visible)
+    let found = tryRegion(0, 0, nw, nh, 1200);
+    if (found) return found;
+    // 2. Top-right quadrant at higher resolution (where A4 print places the QR code)
+    found = tryRegion(Math.floor(nw * 0.45), 0, Math.ceil(nw * 0.55), Math.ceil(nh * 0.45), 1200);
+    if (found) return found;
+    // 3. Top-left quadrant (in case photo was rotated 90°/270°)
+    found = tryRegion(0, 0, Math.ceil(nw * 0.55), Math.ceil(nh * 0.45), 1200);
+    return found;
+  }
+
   async function openQrScanner() {
     const panel = $('modal-panel');
     panel.textContent = '';
-    const hasDetector = typeof window.BarcodeDetector !== 'undefined';
 
     const closeBtn = h('button', { type: 'button', class: 'btn btn-sm', text: '閉じる', onclick: closeModal });
     const header = h('div', { class: 'row-between', style: { 'margin-bottom': '10px' } }, [
@@ -661,44 +692,122 @@
     ]);
     panel.append(header);
 
-    if (!hasDetector || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      panel.append(
-        h('p', {
-          class: 'muted',
-          text: 'このブラウザではカメラからの直接 QR 読取に対応していません。プリント右上の 4 桁のプリント ID（例：A7K3）を入力するか、「最近の印刷プリント」から 1 タップで選んでください。',
-        }),
-      );
+    const status = h('p', { class: 'muted', text: 'プリント右上の QR コードを枠に合わせてください…' });
+
+    // Photo QR scan fallback (works with full iOS autofocus even if live camera is unavailable)
+    const qrPhotoInput = h('input', {
+      type: 'file',
+      accept: 'image/*',
+      capture: 'environment',
+      style: { display: 'none' },
+      onchange: (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        status.textContent = '写真から QR コードを解析しています…';
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const val = decodeQrFromImage(img);
+            if (val) {
+              closeModal();
+              lookupPrintByInput(val);
+            } else {
+              status.textContent = '写真から QR コードを見つけられませんでした。QR 部分に近づけて撮り直すか、4 桁のプリント ID を入力してください。';
+            }
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      },
+    });
+
+    const video = h('video', { class: 'qr-video', playsinline: true, autoplay: true, muted: true });
+    // Explicit attributes for iPad / iOS Safari inline playback
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    video.muted = true;
+
+    const videoWrap = h('div', { class: 'qr-video-wrap' }, [
+      video,
+      h('div', { class: 'qr-frame', 'aria-hidden': 'true' }),
+    ]);
+
+    const actions = h('div', { class: 'row', style: { 'margin-top': '10px' } }, [
+      qrPhotoInput,
+      h('button', {
+        type: 'button',
+        class: 'btn btn-sm',
+        text: '写真から QR を読み取る（ピントが合いにくいとき）',
+        onclick: () => qrPhotoInput.click(),
+      }),
+    ]);
+
+    const hasJsQR = typeof window.jsQR === 'function';
+    const hasDetector = typeof window.BarcodeDetector !== 'undefined';
+    const hasCamera = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+
+    if (!hasCamera || (!hasDetector && !hasJsQR)) {
+      status.textContent = 'ライブカメラを利用できません。「写真から QR を読み取る」を使うか、4 桁のプリント ID を入力してください。';
+      panel.append(status, actions);
       $('modal').hidden = false;
       return;
     }
 
-    const video = h('video', { class: 'qr-video', playsinline: true, muted: true });
-    const status = h('p', { class: 'muted', text: 'プリント右上の QR コードをカメラに向けてください…' });
-    panel.append(video, status);
+    panel.append(videoWrap, status, actions);
     $('modal').hidden = false;
 
     try {
-      const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-      activeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      let detector = null;
+      if (hasDetector) {
+        try { detector = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { detector = null; }
+      }
+      activeStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
       video.srcObject = activeStream;
       await video.play();
 
-      const tick = async () => {
+      const scanCanvas = document.createElement('canvas');
+      const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
+
+      const scanStep = async () => {
         if (!activeStream) return;
-        try {
-          const codes = await detector.detect(video);
-          if (codes && codes.length) {
-            const val = codes[0].rawValue;
-            closeModal();
-            lookupPrintByInput(val);
-            return;
+        let found = '';
+        if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+          if (detector) {
+            try {
+              const codes = await detector.detect(video);
+              if (codes && codes.length && codes[0].rawValue) found = codes[0].rawValue;
+            } catch (e) { detector = null; }
           }
-        } catch (e) { /* keep scanning */ }
-        requestAnimationFrame(tick);
+          if (!found && hasJsQR) {
+            const maxW = 640;
+            const scale = Math.min(1, maxW / video.videoWidth);
+            const w = Math.max(1, Math.round(video.videoWidth * scale));
+            const hPx = Math.max(1, Math.round(video.videoHeight * scale));
+            if (scanCanvas.width !== w || scanCanvas.height !== hPx) {
+              scanCanvas.width = w;
+              scanCanvas.height = hPx;
+            }
+            scanCtx.drawImage(video, 0, 0, w, hPx);
+            const imgData = scanCtx.getImageData(0, 0, w, hPx);
+            const res = window.jsQR(imgData.data, w, hPx, { inversionAttempts: 'attemptBoth' });
+            if (res && res.data) found = res.data;
+          }
+        }
+        if (found) {
+          closeModal();
+          lookupPrintByInput(found);
+          return;
+        }
+        qrScanTimer = setTimeout(scanStep, 180);
       };
-      requestAnimationFrame(tick);
+      qrScanTimer = setTimeout(scanStep, 200);
     } catch (e) {
-      status.textContent = 'カメラを起動できませんでした。プリント ID を手入力してください。';
+      videoWrap.style.display = 'none';
+      status.textContent = 'カメラを起動できませんでした（許可設定を確認するか、下の「写真から QR を読み取る」・プリント ID 入力をご利用ください）。';
     }
   }
 

@@ -18,6 +18,7 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
    │
 ロジック層   core.js                           出題選定・復習間隔更新・QR文字列解析・集計・Routine集計互換（DOM不使用）
              qr.js                             依存なしの純JS QRコード行列＆SVG生成（DOM不使用）
+             vendor/jsQR.js                    同梱の純JS QRデコーダ（Apache-2.0、iPad Safari 向けオフライン読取用）
              kanji-data.js                     配当漢字マスターデータ（小1:80字、小3:200字）
    │
 設定         config.js                         既定値（復習間隔、問題数範囲、画像圧縮サイズ、スタンプ寸法など）
@@ -198,9 +199,12 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
   - 問題エリア：`writing-mode: vertical-rl` の 2 段組（10 問時は上段 5 問・下段 5 問、最大 20 問でも A4 1 枚に自動調整）。
   - 解答欄：十字リーダー（点線クロス）入りの正方形マス。
   - **なぞりモード（`mode === 'trace'`）**: 薄い灰色のお手本入りマス（1 マス）＋自力で書く白紙マス（1 マス）を縦に並べる。
+  - 印刷時の QR 読取（採点画面）：
+    - ライブカメラ（`getUserMedia` + `playsinline`/`muted`、`facingMode: { ideal: 'environment' }`）：`BarcodeDetector` 対応端末（Pixel 10 Chrome 等）はネイティブ検出、非対応端末（**iPad Safari** 等）は同梱の `vendor/jsQR.js` でオフスクリーン Canvas から連続スキャンする（外部 CDN 不要・オフライン動作）。
+    - 補助経路としてモーダル内に「写真から QR を読み取る」ボタン（ネイティブカメラ撮影／写真選択 → 全域およびプリント右上クロップで `jsQR` 解析）、4 桁プリント ID 手入力、最近の印刷履歴 1 タップ選択を備える。
 - **Acceptance**:
   1. `encodePrintPayload` → `parsePrintPayload` の往復で `code`, `childId`, `subject`, `grade`, `mode`, `problemIds` が完全一致する
-  2. `qr.js` が 10〜20 問のペイロードに対して有効な正方形 QR マトリクス（位置検出パターン・タイミングパターン・誤り訂正符号付き）を生成する
+  2. `qr.js` が 5〜20 問のペイロードに対して生成した QR マトリクスを、同梱 `jsQR` で実際にデコードして元のペイロードと完全一致する
   3. 印刷ボタン押下時にプリント履歴（`prints`）へ自動記録される
 
 ### 5. カメラ撮影・赤丸/花丸スタンプ採点＆圧縮保存（`app.js`, `sync.js`）
