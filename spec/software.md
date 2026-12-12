@@ -38,8 +38,9 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
 | `grades` | `[1, 3]` | 初期対応学年（カスタム問題で他学年も許容） |
 | `defaultQuestionCount` | `10` | 既定問題数 |
 | `minQuestionCount` / `maxQuestionCount` | `5` / `20` | 問題数の選択範囲 |
-| `reviewIntervals` | `{ streak1: 1, streak2: 3, mastered: 14, wrong: 1 }` | 正解・不正解時の次回復習までの日数 |
-| `masteredStreak` | `3` | この連続正解数以上で `mastered`（定着済み） |
+| `reviewSchedule` | 誤答回数別の復習間隔テーブル（`wrong0`: 7日→2連続定着 / `wrong1`: 誤答3日→7→14→3連続定着 / `wrong2`: 誤答2日→4→10→3連続定着 / `wrong3Plus`: 誤答1日→2→5→14→4連続定着、定着後再確認30日） | 当日5回練習前提の適応型復習間隔 |
+| `maxReviewRatio` | `0.6`（10問中 最大6問まで復習、未出題が残る間は最低4問を新規確保） | 1枚あたりの復習枠上限 |
+| `practiceGridCols` / `practiceGridRows` | `12` / `5`（計60マス、十字リーダー入り） | プリント下部の「まちがえた字 5回れんしゅう」自由グリッド |
 | `imageMaxLongEdge` | `1280` | 採点済み JPEG の長辺最大ピクセル |
 | `imageJpegQuality` | `0.72` | 採点済み JPEG の圧縮品質（目安 100〜150KB） |
 | `stampSizes` | `{ sm: 22, md: 36, lg: 52 }` | Canvas 基準座標（1280px 基準）でのスタンプ半径 |
@@ -132,43 +133,43 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
 
 ## 振る舞い（behaviors）
 
-### 1. 公文式ライクな自動出題（`core.js`: `selectProblems`）
+### 1. 適応型自動出題（`core.js`: `selectProblems` / `selectProblemsWithMeta`）
 
 - **satisfies**: R-2, R-3
-- **入力**: 対象問題リスト（教科・学年・単元で絞り込み済み）、子どもの進捗マップ、問題数 `count`、今日の日付 `today`、乱数関数 `rng`（テスト容易性のため注入可能）
-- **優先順位**:
-  1. **期限到来の「復習中」**: `status === 'review'` かつ `nextReviewDate <= today` の問題（`wrongCount` が多い順 → `nextReviewDate` が古い順）
-  2. **期限到来の「定着済み」**: `status === 'mastered'` かつ `nextReviewDate <= today` の問題（古い順）
-  3. **「未出題」**: 進捗未登録または `status === 'unseen'` の問題（配列順＝単元順に前から出題し、自然な学習順序を保つ）
-  4. **将来の「復習中」**: `status === 'review'` で `nextReviewDate > today` の問題（期限が近い順）
-  5. **残りの「定着済み」**: `status === 'mastered'` からランダム補充
+- **入力**: 対象問題リスト（教科・学年・単元で絞り込み済み）、子どもの進捗マップ、問題数 `count`、今日の日付 `today`、乱数関数 `rng`、`config`
+- **優先順位と復習上限**:
+  1. 復習候補プール：`status === 'review'` かつ `nextReviewDate <= today`（`wrongCount` が多い順 → `nextReviewDate` が古い順）＋ `status === 'mastered'` かつ `nextReviewDate <= today`（古い順）。
+  2. 未出題（`unseen`）が残っている間、復習候補から採る上限は `Math.floor(count * config.maxReviewRatio)`（10問時は最大6問）とし、残りを未出題（単元順）から補充する。
+  3. それでも `count` に満たない場合、余った復習候補 → 将来の `review`（期限が近い順）→ 残りの `mastered`（ランダム）で補充する。
+  4. `selectProblemsWithMeta()` は出題配列に加えて内訳 `{ weakReview, checkReview, unseen, extra }` を返す。
 - **Acceptance**:
-  1. 期限到来の `review` 問題が最優先で選ばれる（特に誤答回数が多い問題が先）
-  2. 残り枠は `unseen` 問題から補充される
-  3. すべて出題済みで期限到来が足りない場合、`mastered` 問題からランダムに補充され重複しない
-  4. 対象問題総数が `count` 未満なら、対象問題すべてを返す
+  1. 期限到来の `review` 問題が `wrongCount` の多い順に優先される
+  2. 未出題が十分あるとき、10 問中の復習枠は最大 6 問に抑えられ、最低 4 問は新規（未出題）が入る
+  3. 復習待ちが 0 問のとき、未出題から 10 問すべて新規で選ばれる
+  4. すべて出題済みで期限到来が足りない場合、`mastered` 問題から重複なく補充される
 
-### 2. 復習スケジュール更新（`core.js`: `applyGrading`）
+### 2. 適応型復習スケジュール更新（`core.js`: `applyGrading`）
 
 - **satisfies**: R-10
-- **入力**: 既存進捗マップ、問題別正誤 `{ [problemId]: boolean }`、採点日 `today`、タイムスタンプ `nowIso`、`config`
-- **ルール**:
-  - **正解（`true`）**:
-    - `streak = prev.streak + 1`
-    - `streak === 1` → `status = 'review'`, `nextReviewDate = today + 1日`
-    - `streak === 2` → `status = 'review'`, `nextReviewDate = today + 3日`
-    - `streak >= 3` → `status = 'mastered'`, `nextReviewDate = today + 14日`
-  - **不正解（`false`）**:
-    - `streak = 0`
-    - `wrongCount = prev.wrongCount + 1`
-    - `status = 'review'`
-    - `nextReviewDate = today + 1日`
+- **前提**: 間違えた問題は当日プリント下部の 60 マス欄で 5 回練習するため、初回ミス直後の翌日出題を避け、誤答回数に応じて間隔と定着ハードルを調整する（値はすべて `config.js` の `reviewSchedule` から読む）。
+- **ルール**（`w = wrongCount`、`masteredDays = 30`）：
+  - **誤答 0 回（`w === 0`）**:
+    - 正解：`streak=1` → 7日後（`review`）、`streak>=2` → 30日後（`mastered`）
+  - **誤答 1 回（`w === 1`）**:
+    - 不正解時：3日後（`review`）
+    - 正解：`streak=1` → 7日後、`streak=2` → 14日後、`streak>=3` → 30日後（`mastered`）
+  - **誤答 2 回（`w === 2`）**:
+    - 不正解時：2日後（`review`）
+    - 正解：`streak=1` → 4日後、`streak=2` → 10日後、`streak>=3` → 30日後（`mastered`）
+  - **誤答 3 回以上（`w >= 3`・苦手漢字）**:
+    - 不正解時：翌日（1日後、`review`）
+    - 正解：`streak=1` → 2日後、`streak=2` → 5日後、`streak=3` → 14日後、`streak>=4` → 30日後（`mastered`）
   - どちらも `lastDate = today`、`updatedAt = nowIso` を記録する。
 - **Acceptance**:
-  1. 初回正解 → `streak: 1`, `status: 'review'`, `nextReviewDate = 翌日`
-  2. 2回連続正解 → `streak: 2`, `status: 'review'`, `nextReviewDate = 3日後`
-  3. 3回連続正解 → `streak: 3`, `status: 'mastered'`, `nextReviewDate = 14日後`
-  4. 定着済みから不正解 → `streak: 0`, `wrongCount + 1`, `status: 'review'`, `nextReviewDate = 翌日`
+  1. 初見正解（`wrongCount=0`）→ 7日後（`review`）、2連続正解 → 30日後（`mastered`）
+  2. 1回誤答（`wrongCount=1`）→ 3日後、以降正解 7日後 → 14日後 → 3連続で 30日後（`mastered`）
+  3. 2回誤答（`wrongCount=2`）→ 2日後、以降正解 4日後 → 10日後 → 3連続で 30日後（`mastered`）
+  4. 3回誤答（`wrongCount=3`）→ 翌日（1日後）、以降正解 2日後 → 5日後 → 14日後 → 4連続で 30日後（`mastered`）
 
 ### 3. 漢字問題マスターデータ（`kanji-data.js`）
 
@@ -176,13 +177,13 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
 - **仕様**:
   - 小学 1 年生：学習指導要領（2020年全面実施）配当漢字 **全 80 字**（`k1-001`〜`k1-080`）
   - 小学 3 年生：学習指導要領（2020年全面実施）配当漢字 **全 200 字**（`k3-001`〜`k3-200`）
-  - 各問題は `{ id, subject: 'kanji', grade, unit, kanji, reading, prompt, answer, tip }` を持つ。
-  - `prompt` 中の対象読みは `[よみ]` 形式で囲み、印刷・表示時に傍線（縦書きの右傍線）付きで描画する。
-  - 小 1 の `prompt` には `[...]` 外に未習漢字を置かず、ひらがな・カタカナ中心で読める文にする。
+  - 送り仮名がある動詞・形容詞は**送り仮名まで含めた全文字**を `answer`（および `prompt` の `[...]`）に含める（例：`[みじかい]` → `短い`、`[おおきい]` → `大きい`）。
+  - 既習漢字のみで構成される熟語（例：小3 の `漢字`・`勉強`・`宿題` 等）は 2〜3 文字まとめて `answer` に含める。全問題の `answer` 長は A4 1段縦書きに収まる 1〜3 文字（最大4文字）とする。
+  - 小 1 の `prompt` には `[...]` 外に未習漢字を置かず、ひらがな・カタカナ中心で読める文にする。小 3 の `prompt`・`answer` には小 3 までの配当漢字のみを使う。
 - **Acceptance**:
   1. 小 1 の問題集合に含まれる `kanji` が公式 80 字と完全一致（重複なし・欠落なし）
   2. 小 3 の問題集合に含まれる `kanji` が公式 200 字と完全一致（重複なし・欠落なし）
-  3. 全問題に空でない `prompt`（`[...]` を含む）・`reading`・`answer`・`tip` があり、`answer` に `kanji` を含む
+  3. 全問題に空でない `prompt`（`[reading]` を含む）・`answer`（1〜4文字で `kanji` を含む）・`tip` があり、学年を超える未習漢字が `prompt` および `answer` に含まれない
 
 ### 4. QR ペイロード生成・復元と A4 縦書き印刷（`core.js`, `qr.js`, `app.js`, `style.css`）
 
@@ -196,9 +197,9 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
   - `@page { size: A4 portrait; margin: 10mm; }`
   - 画面のナビ・設定ボタン等を非表示にし、プリントシート本体のみを A4 縦 1 枚に収める。
   - 上部ヘッダー：タイトル・日付欄・名前欄・点数欄・QRコード＋ID。
-  - 問題エリア：`writing-mode: vertical-rl` の 2 段組（10 問時は上段 5 問・下段 5 問、最大 20 問でも A4 1 枚に自動調整）。
-  - 解答欄：十字リーダー（点線クロス）入りの正方形マス。
-  - **なぞりモード（`mode === 'trace'`）**: 薄い灰色のお手本入りマス（1 マス）＋自力で書く白紙マス（1 マス）を縦に並べる。
+  - 問題エリア（かきとりテスト・10 問標準）：`writing-mode: vertical-rl` の **1 段 × 10 列**（右から左へ `(1)`〜`(10)`）。問題文の下に解答文字数ぶん（1〜3 文字、送り仮名・熟語を含む）の十字リーダー入り正方形マスを縦に並べる。11 問以上時は 2 段に自動切替。
+  - 下部「まちがえた字を 5 回れんしゅうしよう！」エリア（かきとりテスト）：**60 マス自由グリッド（12 列 × 5 行・十字リーダー入り、右端に薄い 1〜5 の行番号つき）**を配置する。
+  - **なぞりモード（`mode === 'trace'`）**: 小 1 向けの練習用。2 段 × 5 列のゆったり構成で、各問の中に「お手本（薄い灰色文字のなぞりマス）」列と「自分で書く（白紙マス）」列を左右に並べる。
   - 印刷時の QR 読取（採点画面）：
     - ライブカメラ（`getUserMedia` + `playsinline`/`muted`、`facingMode: { ideal: 'environment' }`）：`BarcodeDetector` 対応端末（Pixel 10 Chrome 等）はネイティブ検出、非対応端末（**iPad Safari** 等）は同梱の `vendor/jsQR.js` でオフスクリーン Canvas から連続スキャンする（外部 CDN 不要・オフライン動作）。
     - 補助経路としてモーダル内に「写真から QR を読み取る」ボタン（ネイティブカメラ撮影／写真選択 → 全域およびプリント右上クロップで `jsQR` 解析）、4 桁プリント ID 手入力、最近の印刷履歴 1 タップ選択を備える。

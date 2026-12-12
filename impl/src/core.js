@@ -114,18 +114,25 @@
     return a;
   }
 
-  /** Selects up to `count` problems using spaced-repetition priorities:
-   *  1. Due `review` (nextReviewDate <= today), highest wrongCount first, then oldest due date
-   *  2. Due `mastered` (nextReviewDate <= today), oldest due date first
-   *  3. `unseen` (in natural curriculum order)
-   *  4. Future `review` (nextReviewDate > today), soonest due date first
-   *  5. Remaining `mastered` (random)
+  function tierForWrongCount(wrongCount, sched) {
+    const tiers = (sched && sched.tiers) || DefaultConfig.reviewSchedule.tiers;
+    const w = Math.max(0, Number(wrongCount) || 0);
+    if (w >= 3) return tiers[3];
+    return tiers[w] || tiers[0];
+  }
+
+  /** Selects up to `count` problems using adaptive spaced-repetition with a review cap while unseen items remain.
+   *  Returns `{ problems, breakdown: { weakReview, checkReview, unseen, extra } }`.
    */
-  function selectProblems(problems, progressMap, count, today, rng) {
+  function selectProblemsWithMeta(problems, progressMap, count, today, rng, cfg) {
+    const c = cfg || DefaultConfig;
+    const sched = c.reviewSchedule || DefaultConfig.reviewSchedule;
+    const maxReviewRatio = sched.maxReviewRatio !== undefined ? sched.maxReviewRatio : 0.6;
     const targetCount = Math.max(1, Number(count) || 10);
     const items = (progressMap && progressMap.items) ? progressMap.items : (progressMap || {});
-    const dueReview = [];
-    const dueMastered = [];
+
+    const dueWeak = [];
+    const dueCheck = [];
     const unseen = [];
     const futureReview = [];
     const otherMastered = [];
@@ -135,21 +142,25 @@
       if (!st || !st.status || st.status === 'unseen') {
         unseen.push(p);
       } else if (st.status === 'review') {
-        if (!st.nextReviewDate || st.nextReviewDate <= today) dueReview.push({ p, st });
-        else futureReview.push({ p, st });
+        if (!st.nextReviewDate || st.nextReviewDate <= today) {
+          if ((Number(st.wrongCount) || 0) > 0) dueWeak.push({ p, st });
+          else dueCheck.push({ p, st });
+        } else {
+          futureReview.push({ p, st });
+        }
       } else if (st.status === 'mastered') {
-        if (st.nextReviewDate && st.nextReviewDate <= today) dueMastered.push({ p, st });
+        if (st.nextReviewDate && st.nextReviewDate <= today) dueCheck.push({ p, st });
         else otherMastered.push(p);
       } else {
         unseen.push(p);
       }
     }
 
-    dueReview.sort((a, b) =>
+    dueWeak.sort((a, b) =>
       (b.st.wrongCount || 0) - (a.st.wrongCount || 0) ||
       String(a.st.nextReviewDate || '').localeCompare(String(b.st.nextReviewDate || ''))
     );
-    dueMastered.sort((a, b) =>
+    dueCheck.sort((a, b) =>
       String(a.st.nextReviewDate || '').localeCompare(String(b.st.nextReviewDate || ''))
     );
     futureReview.sort((a, b) =>
@@ -158,19 +169,39 @@
 
     const picked = [];
     const seen = new Set();
-    const take = (list) => {
+    const breakdown = { weakReview: 0, checkReview: 0, unseen: 0, extra: 0 };
+    const takeUpTo = (list, limit, bucketKey) => {
+      let taken = 0;
       for (const p of list) {
-        if (picked.length >= targetCount) break;
-        if (!seen.has(p.id)) { seen.add(p.id); picked.push(p); }
+        if (picked.length >= targetCount || taken >= limit) break;
+        if (!seen.has(p.id)) {
+          seen.add(p.id);
+          picked.push(p);
+          taken++;
+          breakdown[bucketKey]++;
+        }
       }
+      return taken;
     };
 
-    take(dueReview.map((x) => x.p));
-    take(dueMastered.map((x) => x.p));
-    take(unseen);
-    take(futureReview.map((x) => x.p));
-    take(shuffle(otherMastered, rng));
-    return picked;
+    const reviewCap = unseen.length > 0 ? Math.max(1, Math.floor(targetCount * maxReviewRatio)) : targetCount;
+    const weakTaken = takeUpTo(dueWeak.map((x) => x.p), reviewCap, 'weakReview');
+    takeUpTo(dueCheck.map((x) => x.p), Math.max(0, reviewCap - weakTaken), 'checkReview');
+
+    // Fill remaining slots with unseen problems (curriculum order)
+    takeUpTo(unseen, targetCount - picked.length, 'unseen');
+
+    // If still short (unseen exhausted), fill from any leftover due reviews, future reviews, then mastered
+    if (picked.length < targetCount) takeUpTo(dueWeak.map((x) => x.p), targetCount - picked.length, 'weakReview');
+    if (picked.length < targetCount) takeUpTo(dueCheck.map((x) => x.p), targetCount - picked.length, 'checkReview');
+    if (picked.length < targetCount) takeUpTo(futureReview.map((x) => x.p), targetCount - picked.length, 'extra');
+    if (picked.length < targetCount) takeUpTo(shuffle(otherMastered, rng), targetCount - picked.length, 'extra');
+
+    return { problems: picked, breakdown };
+  }
+
+  function selectProblems(problems, progressMap, count, today, rng, cfg) {
+    return selectProblemsWithMeta(problems, progressMap, count, today, rng, cfg).problems;
   }
 
   // ---------- grading & progress update ----------
@@ -182,11 +213,11 @@
     return { score: Math.round((correct / total) * 100), correct, total };
   }
 
-  /** Applies grading results `{ [problemId]: boolean }` and returns a new progress object `{ items }`. */
+  /** Applies grading results `{ [problemId]: boolean }` with adaptive tiers by wrongCount. */
   function applyGrading(progressObj, resultsMap, today, nowIso, cfg) {
     const c = cfg || DefaultConfig;
-    const iv = c.reviewIntervals || DefaultConfig.reviewIntervals;
-    const masteredStreak = c.masteredStreak || DefaultConfig.masteredStreak;
+    const sched = c.reviewSchedule || DefaultConfig.reviewSchedule;
+    const masteredDays = sched.masteredDays || 30;
     const prevItems = (progressObj && progressObj.items) ? progressObj.items : (progressObj || {});
     const nextItems = Object.assign({}, prevItems);
     const stamp = nowIso || new Date().toISOString();
@@ -194,26 +225,35 @@
     for (const [pid, ok] of Object.entries(resultsMap || {})) {
       const prev = prevItems[pid] || { status: 'unseen', streak: 0, wrongCount: 0, lastDate: '', nextReviewDate: '', updatedAt: '' };
       if (ok) {
+        const wrongCount = Number(prev.wrongCount) || 0;
+        const tier = tierForWrongCount(wrongCount, sched);
         const streak = (Number(prev.streak) || 0) + 1;
         let status = 'review';
-        let days = iv.streak1;
-        if (streak >= masteredStreak) { status = 'mastered'; days = iv.mastered; }
-        else if (streak === 2) { status = 'review'; days = iv.streak2; }
+        let days = masteredDays;
+        if (streak >= tier.masteredStreak) {
+          status = 'mastered';
+          days = masteredDays;
+        } else {
+          const idx = Math.min(streak - 1, tier.correctSteps.length - 1);
+          days = tier.correctSteps[idx];
+        }
         nextItems[pid] = {
           status,
           streak,
-          wrongCount: Number(prev.wrongCount) || 0,
+          wrongCount,
           lastDate: today,
           nextReviewDate: addDays(today, days),
           updatedAt: stamp,
         };
       } else {
+        const wrongCount = (Number(prev.wrongCount) || 0) + 1;
+        const tier = tierForWrongCount(wrongCount, sched);
         nextItems[pid] = {
           status: 'review',
           streak: 0,
-          wrongCount: (Number(prev.wrongCount) || 0) + 1,
+          wrongCount,
           lastDate: today,
-          nextReviewDate: addDays(today, iv.wrong),
+          nextReviewDate: addDays(today, tier.wrongDays),
           updatedAt: stamp,
         };
       }
@@ -317,7 +357,7 @@
     pad2, dkey, fromKey, addDays, isDate,
     QR_PREFIX, generatePrintCode, encodePrintPayload, parsePrintPayload,
     mergeProblemCatalog, filterProblems, listUnits, parsePrompt,
-    selectProblems, computeScore, applyGrading, progressStats, scoreSeries,
+    selectProblems, selectProblemsWithMeta, tierForWrongCount, computeScore, applyGrading, progressStats, scoreSeries,
     normalizeChild, normalizeSettings, mergeById, mergeProgressItems, validateCustomProblem,
   };
 });

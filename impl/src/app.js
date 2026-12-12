@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.2（2026-12-12）';
+  const VERSION = '1.3（2026-12-12）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -250,7 +250,7 @@
     });
     if (!filtered.length) return null;
     const count = Math.min(Math.max(Number(opts.count) || C.defaultQuestionCount, C.minQuestionCount), C.maxQuestionCount);
-    const chosen = K.selectProblems(filtered, childProgress(ch.id), count, today());
+    const { problems: chosen, breakdown } = K.selectProblemsWithMeta(filtered, childProgress(ch.id), count, today(), Math.random, C);
     const code = K.generatePrintCode(prints.map((p) => p.code), Math.random, C);
     const dt = today();
     const sheet = {
@@ -264,6 +264,7 @@
       unit: opts.unit || '',
       problemIds: chosen.map((p) => p.id),
       problems: chosen,
+      breakdown,
       gradedRecordId: '',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -1002,13 +1003,17 @@
     const isTrace = currentSheet.mode === 'trace';
     const isGrade1 = Number(currentSheet.grade) === 1;
 
-    // Split problems into rows: <=6 -> 1 row, 7..20 -> 2 rows
-    const rowCount = total <= 6 ? 1 : 2;
+    // Layout decision:
+    // - Test mode <= 10 questions: 1 row x up to 10 cols + 60-cell (12x5) bottom practice grid
+    // - Trace mode OR > 10 questions: 2 rows (<= 5 cols per row in trace mode)
+    const useSingleRow = !isTrace && total <= 10;
+    const rowCount = useSingleRow ? 1 : (total <= 5 ? 1 : 2);
     const perRow = Math.ceil(total / rowCount);
     const rows = [];
     for (let r = 0; r < rowCount; r++) rows.push(currentSheet.problems.slice(r * perRow, (r + 1) * perRow));
 
-    const denseClass = perRow >= 8 ? ' dense-hi' : (perRow >= 6 ? ' dense-md' : '');
+    const layoutClass = rowCount === 2 ? ' layout-2row' : '';
+    const denseClass = (!useSingleRow && perRow >= 8) ? ' dense-hi' : '';
     const modeClass = isTrace ? ' mode-trace' : '';
     const subjObj = C.subjects.find((s) => s.id === currentSheet.subject);
     const titleText = isGrade1 && currentSheet.subject === 'kanji'
@@ -1056,18 +1061,22 @@
         ));
 
         const ansChars = [...String(p.answer || '')];
-        const boxesEl = h('div', { class: 'q-boxes' });
+        let boxesNode;
         if (isTrace) {
-          boxesEl.append(h('span', { class: 'trace-label', text: 'なぞる' }));
-          for (const chChar of ansChars) {
-            boxesEl.append(h('div', { class: 'kanji-box trace-guide' }, [
-              h('span', { class: 'guide-char', text: chChar }),
-            ]));
-          }
-          boxesEl.append(h('span', { class: 'trace-label', text: 'かく' }));
-          for (let i = 0; i < ansChars.length; i++) boxesEl.append(h('div', { class: 'kanji-box' }));
+          boxesNode = h('div', { class: 'trace-pair' }, [
+            h('div', { class: 'trace-col' }, [
+              h('span', { class: 'trace-label', text: 'なぞる' }),
+              ...ansChars.map((chChar) => h('div', { class: 'kanji-box trace-guide' }, [
+                h('span', { class: 'guide-char', text: chChar }),
+              ])),
+            ]),
+            h('div', { class: 'trace-col' }, [
+              h('span', { class: 'trace-label', text: 'かく' }),
+              ...ansChars.map(() => h('div', { class: 'kanji-box' })),
+            ]),
+          ]);
         } else {
-          for (let i = 0; i < ansChars.length; i++) boxesEl.append(h('div', { class: 'kanji-box' }));
+          boxesNode = h('div', { class: 'q-boxes' }, ansChars.map(() => h('div', { class: 'kanji-box' })));
         }
 
         rowEl.append(h('div', { class: 'q-col' }, [
@@ -1075,10 +1084,29 @@
             h('span', { class: 'q-num', text: `(${qIdx})` }),
             promptEl,
           ]),
-          boxesEl,
+          boxesNode,
         ]));
       }
       body.append(rowEl);
+    }
+
+    // Bottom 60-cell (12x5) free practice grid on test sheets (<= 10 questions)
+    let practiceSection = null;
+    if (useSingleRow) {
+      const pCols = C.practiceGridCols || 12;
+      const pRows = C.practiceGridRows || 5;
+      const cells = Array.from({ length: pCols * pRows }, () => h('div', { class: 'practice-cell' }));
+      const rowNums = Array.from({ length: pRows }, (_, i) => h('span', { text: String(i + 1) }));
+      practiceSection = h('div', { class: 'practice-section' }, [
+        h('div', { class: 'practice-head' }, [
+          h('span', { class: 'practice-title', text: 'まちがえた字を 5回れんしゅうしよう！（60マス）' }),
+          h('span', { class: 'practice-note', text: '送り仮名までいっしょに書こう／たりない分はウラに書こう' }),
+        ]),
+        h('div', { class: 'practice-grid-wrap' }, [
+          h('div', { class: 'practice-grid' }, cells),
+          h('div', { class: 'practice-rownums', 'aria-hidden': 'true' }, rowNums),
+        ]),
+      ]);
     }
 
     const footer = h('div', { class: 'sheet-footer' }, [
@@ -1086,7 +1114,12 @@
       h('span', { text: `プリントID: ${currentSheet.code}` }),
     ]);
 
-    const sheetEl = h('article', { class: `print-sheet${modeClass}${denseClass}` }, [header, body, footer]);
+    const sheetEl = h('article', { class: `print-sheet${modeClass}${layoutClass}${denseClass}` }, [
+      header,
+      body,
+      practiceSection,
+      footer,
+    ]);
     host.append(h('div', { class: 'print-preview-wrap' }, [sheetEl]));
   }
 
@@ -1218,7 +1251,13 @@
       ]),
       !scoped.length
         ? h('p', { class: 'muted', style: { 'margin-top': '10px' }, text: 'この教科・学年の問題はまだ登録されていません。「設定」タブのカスタム問題から追加できます。' })
-        : h('p', { class: 'muted', style: { 'margin-top': '10px', 'margin-bottom': 0 }, text: '下に A4 縦書きプレビューを表示しています。間違えた問題・復習期限の問題が自動で優先されます。' }),
+        : h('p', {
+          class: 'muted',
+          style: { 'margin-top': '10px', 'margin-bottom': 0 },
+          text: currentSheet && currentSheet.breakdown
+            ? `今回の ${currentSheet.problems.length}問の内訳：苦手復習 ${currentSheet.breakdown.weakReview}問・確認復習 ${currentSheet.breakdown.checkReview}問・新規 ${currentSheet.breakdown.unseen}問${currentSheet.breakdown.extra ? `・再確認 ${currentSheet.breakdown.extra}問` : ''}（下部に 60 マスの 5 回練習欄つき）`
+            : '下に A4 縦書きプレビューを表示しています。',
+        }),
     ]));
   }
 
