@@ -65,7 +65,7 @@
 - 保存先: GitHub の非公開リポジトリ（`Routine-data`）＋GitHub REST API＋fine-grained personal access token（`Routine`・`piano-log` と共有）
 - 配信: GitHub Pages（GitHub Actions で `impl/src/` を公開）
 - テスト: Node.js 20+ の `node --test`
-- QR 生成: 依存なしの純 JS モジュール（`impl/src/qr.js`）。QR 読み取り: ブラウザ標準 `BarcodeDetector`＋プリントID手入力／最近の印刷履歴 1タップ選択（オンライン時の補助フォールバック対応）
+- QR 生成: 依存なしの純 JS モジュール（`impl/src/qr.js`）。QR 読み取り: ブラウザ標準 `BarcodeDetector`＋同梱 `impl/src/vendor/jsQR.js`（Apache-2.0、iPad Safari オフライン対応・写真からの読取対応）＋プリントID手入力／最近の印刷履歴 1タップ選択
 - 対象: PC Chrome/Edge（A4印刷）、iPad Safari、Pixel 10 Chrome
 
 ## ビルド・実行・テスト

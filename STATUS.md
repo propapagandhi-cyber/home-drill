@@ -42,6 +42,7 @@
 - モックサーバー（`mock-server.js --demo --mount routine=...`）上の結合確認：`HomeDrill` で JPEG 保存＆採点記録作成 → 同じ偽 `Routine-data` から `Routine` が自動集計して `done`（`1枚（90点）`）になること、JPEG が 1 バイトも壊れず取得できること
 - 公開 URL（https://propapagandhi-cyber.github.io/home-drill/ ）のブラウザ実地検証（コンソールエラー 0 件、通信エラー 0 件、小3 テスト・小1 なぞり書き・採点・アルバム・グラフ・設定の全画面動作確認）
 - **v1.1 仕上げ（2026-12-12、Antigravity）**：ブラウザ検証で見つかった 4 点を修正（小1 なぞり書きモードの縦書き折り返し解消、採点点数 `80点` の 2 行折り返し防止、タブ切替時の先頭スクロール、PWA ホーム画面アイコン `icon-192.png` / `icon-512.png` 追加）
+- **v1.2 iPad Safari 対応 QR 読取（2026-12-12、Antigravity）**：Apache-2.0 ライセンスの `jsQR`（1.4.0）を `impl/src/vendor/jsQR.js` にオフライン同梱。iPad Safari を含む `BarcodeDetector` 非対応ブラウザでもライブカメラ（`playsinline`＋ガイド枠）から QR 読取可能にし、モーダル内に「写真から QR を読み取る」（全域＋プリント右上高解像度クロップ解析）を追加。`qr.js` → `jsQR` の実デコード往復テスト（5/10/20問）を自動テスト化。
 
 ### Ken がまだ実機・本番で確かめていないこと
 

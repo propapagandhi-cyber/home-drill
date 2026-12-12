@@ -2,20 +2,41 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const QR = require('../src/qr.js');
+const jsQR = require('../src/vendor/jsQR.js');
 const K = require('../src/core.js');
 
-describe('Pure-JS QR code generator (R-4, R-25)', () => {
-  it('encodes 10-question and 20-question HD1 print payloads with valid structure', () => {
-    const p10 = K.encodePrintPayload({
-      code: 'A7K3', childId: 'p2', subject: 'kanji', grade: 3, mode: 'test',
-      problemIds: Array.from({ length: 10 }, (_, i) => `k3-${String(i + 1).padStart(3, '0')}`),
-    });
-    const p20 = K.encodePrintPayload({
-      code: 'Z9M2', childId: 'p3', subject: 'kanji', grade: 1, mode: 'trace',
-      problemIds: Array.from({ length: 20 }, (_, i) => `k1-${String(i + 1).padStart(3, '0')}`),
-    });
+function rasterizeQr(qr, scale, quiet) {
+  const dim = (qr.size + quiet * 2) * scale;
+  const rgba = new Uint8ClampedArray(dim * dim * 4);
+  rgba.fill(255);
+  for (let r = 0; r < qr.size; r++) {
+    for (let c = 0; c < qr.size; c++) {
+      if (!qr.modules[r * qr.size + c]) continue;
+      for (let dy = 0; dy < scale; dy++) {
+        for (let dx = 0; dx < scale; dx++) {
+          const y = (r + quiet) * scale + dy;
+          const x = (c + quiet) * scale + dx;
+          const idx = (y * dim + x) * 4;
+          rgba[idx] = 0; rgba[idx + 1] = 0; rgba[idx + 2] = 0;
+        }
+      }
+    }
+  }
+  return { rgba, dim };
+}
 
-    for (const payload of [p10, p20]) {
+describe('Pure-JS QR code generator & vendored jsQR round-trip (R-4, R-7, R-25)', () => {
+  it('encodes 5-, 10-, and 20-question HD1 print payloads and decodes them back via jsQR', () => {
+    const payloads = [5, 10, 20].map((n) => K.encodePrintPayload({
+      code: n === 10 ? 'A7K3' : 'Z9M2',
+      childId: n === 5 ? 'p3' : 'p2',
+      subject: 'kanji',
+      grade: n === 5 ? 1 : 3,
+      mode: n === 5 ? 'trace' : 'test',
+      problemIds: Array.from({ length: n }, (_, i) => `k3-${String(i + 1).padStart(3, '0')}`),
+    }));
+
+    for (const payload of payloads) {
       const qr = QR.encode(payload);
       assert.equal(qr.size, 17 + 4 * qr.version);
       assert.equal(qr.modules.length, qr.size * qr.size);
@@ -35,6 +56,13 @@ describe('Pure-JS QR code generator (R-4, R-25)', () => {
       }
       const svg = QR.toSvg(payload);
       assert.ok(svg.startsWith('<svg ') && svg.endsWith('</svg>'));
+
+      // Real-world decode verification via vendored jsQR (used by iPad Safari)
+      const { rgba, dim } = rasterizeQr(qr, 4, 4);
+      const decoded = jsQR(rgba, dim, dim, { inversionAttempts: 'attemptBoth' });
+      assert.ok(decoded, `jsQR failed to decode V${qr.version} QR`);
+      assert.equal(decoded.data, payload);
+      assert.deepEqual(K.parsePrintPayload(decoded.data), K.parsePrintPayload(payload));
     }
   });
 });
