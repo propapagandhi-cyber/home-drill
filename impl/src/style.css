@@ -466,7 +466,25 @@ input:focus, select:focus, textarea:focus {
   justify-content: flex-start;
   gap: 1.1mm;
   margin-top: 2mm;
-  min-height: 46mm; /* aligns first answer box horizontally across all 10 columns */
+  min-height: 46mm; /* aligns answer frames horizontally across all 10 columns */
+}
+/* Uniform hint-free vertical answer rectangle for test mode (no horizontal dividers) */
+.answer-rect {
+  position: relative;
+  width: 14.5mm;
+  height: 46mm;
+  border: 1.2pt solid #222;
+  background: #fff;
+  flex-shrink: 0;
+}
+.answer-rect::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  border-left: 0.5pt dashed #b0b0b0;
+  pointer-events: none;
 }
 .kanji-box {
   position: relative;
@@ -536,9 +554,11 @@ input:focus, select:focus, textarea:focus {
 
 /* Multi-row dense adjustments (>10 questions in test mode) */
 .print-sheet.layout-2row .q-prompt { max-height: 52mm; font-size: 10.5pt; }
-.print-sheet.layout-2row .q-boxes { min-height: 39mm; }
+.print-sheet.layout-2row .q-boxes { min-height: 38mm; }
+.print-sheet.layout-2row .answer-rect { width: 12.8mm; height: 38mm; }
 .print-sheet.layout-2row .kanji-box { width: 12.2mm; height: 12.2mm; }
 .print-sheet.layout-2row.dense-hi .q-prompt { font-size: 9.2pt; letter-spacing: 0.02em; }
+.print-sheet.layout-2row.dense-hi .answer-rect { width: 11.4mm; height: 36mm; }
 .print-sheet.layout-2row.dense-hi .kanji-box { width: 11.2mm; height: 11.2mm; }
 
 /* Bottom 60-cell Free Practice Grid (12 cols x 5 rows) */

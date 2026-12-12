@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.3（2026-12-12）';
+  const VERSION = '1.4（2026-12-12）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -1076,7 +1076,8 @@
             ]),
           ]);
         } else {
-          boxesNode = h('div', { class: 'q-boxes' }, ansChars.map(() => h('div', { class: 'kanji-box' })));
+          // Uniform divider-free vertical answer rectangle so character/okurigana count is never leaked
+          boxesNode = h('div', { class: 'q-boxes' }, [h('div', { class: 'answer-rect' })]);
         }
 
         rowEl.append(h('div', { class: 'q-col' }, [
@@ -1255,7 +1256,7 @@
           class: 'muted',
           style: { 'margin-top': '10px', 'margin-bottom': 0 },
           text: currentSheet && currentSheet.breakdown
-            ? `今回の ${currentSheet.problems.length}問の内訳：苦手復習 ${currentSheet.breakdown.weakReview}問・確認復習 ${currentSheet.breakdown.checkReview}問・新規 ${currentSheet.breakdown.unseen}問${currentSheet.breakdown.extra ? `・再確認 ${currentSheet.breakdown.extra}問` : ''}（下部に 60 マスの 5 回練習欄つき）`
+            ? `今回の ${currentSheet.problems.length}問の内訳：苦手復習 ${currentSheet.breakdown.weakReview}問・確認復習 ${currentSheet.breakdown.checkReview}問・新規 ${currentSheet.breakdown.unseen}問${currentSheet.breakdown.extra ? `・再確認 ${currentSheet.breakdown.extra}問` : ''}${currentSheet.mode !== 'trace' && currentSheet.problems.length <= 10 ? '（下部に 60 マスの 5 回練習欄つき）' : ''}`
             : '下に A4 縦書きプレビューを表示しています。',
         }),
     ]));
