@@ -60,6 +60,8 @@
     // Short print ID (unambiguous uppercase alphanumeric)
     printCodeAlphabet: '23456789ABCDEFGHJKLMNPQRSTUVWXYZ',
     printCodeLength: 4,
+    // Sequential print number prefix per (child, subject)
+    printNumberPrefix: 'No.',
     // UI colors (--p0 ... --p4)
     colors: 5,
     maxChildren: 8,

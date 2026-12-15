@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.9（2026-12-15）';
+  const VERSION = '1.10（2026-12-15）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -88,6 +88,16 @@
   const allProblems = () => K.mergeProblemCatalog(DrillKanjiData.KANJI_PROBLEMS, customProblems);
   const problemById = (id) => allProblems().find((p) => p.id === id) || null;
   const childProgress = (cid) => progressByChild[cid] || { items: {} };
+  const recordPrintNo = (rec) => {
+    const direct = Number(rec && rec.printNo);
+    if (Number.isInteger(direct) && direct > 0) return direct;
+    if (rec && (rec.printId || rec.printCode)) {
+      const mp = prints.find((p) => (rec.printId && p.id === rec.printId) || (rec.printCode && p.code === rec.printCode));
+      const fromPrint = Number(mp && mp.printNo);
+      if (Number.isInteger(fromPrint) && fromPrint > 0) return fromPrint;
+    }
+    return 0;
+  };
 
   // Print form state
   const printOpts = {
@@ -349,10 +359,12 @@
     const selectOpts = opts.avoidPending !== false && pending.problemIds.size ? { excludeIds: pending.problemIds } : null;
     const { problems: chosen, breakdown } = K.selectProblemsWithMeta(filtered, childProgress(ch.id), count, today(), Math.random, C, selectOpts);
     const code = K.generatePrintCode(prints.map((p) => p.code), Math.random, C);
+    const printNo = K.nextPrintNumber(prints, ch.id, opts.subject);
     const dt = today();
     const sheet = {
       id: `p_${dt.replace(/-/g, '')}_${code}`,
       code,
+      printNo,
       date: dt,
       childId: ch.id,
       subject: opts.subject,
@@ -390,6 +402,9 @@
       createdAt: currentSheet.createdAt,
       updatedAt: new Date().toISOString(),
     };
+    if (Number.isInteger(Number(currentSheet.printNo)) && Number(currentSheet.printNo) > 0) {
+      storedPrint.printNo = Number(currentSheet.printNo);
+    }
     prints = K.mergeById(prints, [storedPrint], 'updatedAt');
     persistLocal();
 
@@ -560,6 +575,7 @@
     gradeSession = {
       printId: p.id || `p_${today().replace(/-/g, '')}_${p.code}`,
       code: p.code,
+      printNo: Number(p.printNo) || 0,
       date: today(),
       childId: p.childId || child().id,
       subject: p.subject || 'kanji',
@@ -607,7 +623,10 @@
     const parsed = K.parsePrintPayload(text);
     if (parsed) {
       const existing = prints.find((p) => p.code === parsed.code);
-      openGradeFromPrint(existing || parsed);
+      const mergedPrint = existing
+        ? Object.assign({}, existing, parsed.printNo && !existing.printNo ? { printNo: parsed.printNo } : {})
+        : parsed;
+      openGradeFromPrint(mergedPrint);
       return true;
     }
     // 2) Short Print ID (e.g. A7K3)
@@ -663,6 +682,9 @@
       comment: String(gradeSession.comment || '').trim(),
       savedAt: nowIso,
     };
+    if (Number.isInteger(Number(gradeSession.printNo)) && Number(gradeSession.printNo) > 0) {
+      record.printNo = Number(gradeSession.printNo);
+    }
 
     const existingSame = K.findActivePrintRecords(records, gradeSession.code, gradeSession.printId);
     const toReplace = (gradeSession.dupMode !== 'add' && existingSame.length > 0) ? existingSame : [];
@@ -1433,11 +1455,12 @@
     panel.textContent = '';
     const ch = settings.children.find((c) => c.id === rec.childId);
     const subj = K.subjectName(rec.subject, C);
+    const pNoStr = K.formatPrintNo(recordPrintNo(rec), C);
     const sheets = K.sheetsOf(rec);
     const hasScore = rec.score !== null && rec.score !== undefined && rec.score !== '';
     const badgeText = rec.mode === 'quick'
       ? `${subj} ${sheets}枚${hasScore ? `（${rec.score}点）` : ''}`
-      : `${subj} ${rec.score}点（${rec.correct}/${rec.total}）`;
+      : `${subj}${pNoStr ? ` ${pNoStr}` : ''} ${rec.score}点（${rec.correct}/${rec.total}）`;
     const title = `${rec.date}　${ch ? ch.name : rec.childId}（小${rec.grade}）`;
     panel.append(
       h('div', { class: 'row-between', style: { 'margin-bottom': '10px' } }, [
@@ -2144,10 +2167,13 @@
       qrWrap.textContent = currentSheet.code;
     }
 
+    const printNoStr = K.formatPrintNo(currentSheet.printNo, C);
+
     const header = h('div', { class: 'sheet-header' }, [
       h('div', { class: 'sheet-meta' }, [
         h('div', { class: 'sheet-title-row' }, [
           h('h2', { class: 'sheet-title', text: titleText }),
+          printNoStr ? h('span', { class: 'sheet-no-tag', text: printNoStr }) : null,
           h('span', { class: 'sheet-mode-tag', text: isTrace ? 'なぞり書き（お手本つき）' : 'かきとりテスト' }),
           currentSheet.unit ? h('span', { class: 'sheet-sub', text: `単元：${currentSheet.unit}` }) : null,
         ]),
@@ -2229,7 +2255,7 @@
 
     const footer = h('div', { class: 'sheet-footer' }, [
       h('span', { text: `${C.appName}　対象: ${ch.name}　作成日: ${currentSheet.date}　全${total}問` }),
-      h('span', { text: `プリントID: ${currentSheet.code}` }),
+      h('span', { text: `${printNoStr ? `${printNoStr}　` : ''}プリントID: ${currentSheet.code}` }),
     ]);
 
     const sheetEl = h('article', { class: `print-sheet${modeClass}${layoutClass}${denseClass}` }, [
@@ -2301,6 +2327,35 @@
       },
     }, C.modes.map((m) => h('option', { value: m.id, text: m.name, selected: m.id === printOpts.mode })));
 
+    const curPrintNo = (currentSheet && Number.isInteger(Number(currentSheet.printNo)) && Number(currentSheet.printNo) > 0)
+      ? Number(currentSheet.printNo)
+      : K.nextPrintNumber(prints, ch.id, printOpts.subject);
+    const curPrintNoStr = K.formatPrintNo(curPrintNo, C);
+    const printNoIn = h('input', {
+      type: 'number',
+      min: '1',
+      max: '9999',
+      inputmode: 'numeric',
+      'aria-label': 'プリント番号',
+      value: String(curPrintNo),
+      oninput: (e) => {
+        const n = Math.floor(Number(e.target.value));
+        if (!currentSheet || !Number.isInteger(n) || n < 1) return;
+        currentSheet.printNo = Math.min(9999, n);
+        currentSheet.payload = K.encodePrintPayload(currentSheet);
+        renderPrintHost();
+      },
+      onchange: (e) => {
+        if (!currentSheet) return;
+        const n = Math.floor(Number(e.target.value));
+        const valid = (Number.isInteger(n) && n >= 1) ? Math.min(9999, n) : K.nextPrintNumber(prints, ch.id, printOpts.subject);
+        currentSheet.printNo = valid;
+        currentSheet.payload = K.encodePrintPayload(currentSheet);
+        e.target.value = String(valid);
+        renderAll();
+      },
+    });
+
     const showNameCheck = h('label', { class: 'row', style: { 'font-size': '13px', cursor: 'pointer' } }, [
       h('input', {
         type: 'checkbox',
@@ -2342,7 +2397,7 @@
       ? h('div', { class: 'info-banner' }, [
         h('span', {
           text: currentAlreadyPrinted
-            ? `このプリント（ID: ${currentSheet.code}）を印刷履歴に記録しました。次の日分を印刷するには「次のプリントを作る」を押してください（未採点 ${pending.printCount}枚・${pending.problemIds.size}問を自動で避けます）。`
+            ? `このプリント（${curPrintNoStr ? `${curPrintNoStr}・` : ''}ID: ${currentSheet.code}）を印刷履歴に記録しました。次の日分を印刷するには「次のプリントを作る」を押してください（未採点 ${pending.printCount}枚・${pending.problemIds.size}問を自動で避けます）。`
             : `未採点の印刷プリントが ${pending.printCount}枚（${pending.problemIds.size}問）あります。${printOpts.avoidPending !== false ? '重複しない問題を自動で選んでいます。' : '未採点分も出題対象に含めています。'}`,
         }),
         h('label', { class: 'row', style: { 'font-size': '12px', cursor: 'pointer', 'font-weight': '600' } }, [
@@ -2364,6 +2419,7 @@
       h('div', { class: 'row-between', style: { 'margin-bottom': '10px' } }, [
         h('h2', { style: { margin: 0 }, text: `${ch.name} のプリント作成` }),
         h('div', { class: 'row' }, [
+          curPrintNoStr ? h('span', { class: 'badge badge-primary', text: `${K.subjectName(printOpts.subject, C)} ${curPrintNoStr}` }) : null,
           h('span', { class: 'badge badge-warn', text: `復習待ち ${stats.due}問` }),
           h('span', { class: 'badge badge-muted', text: `未出題 ${stats.unseen}問` }),
           h('span', { class: 'badge badge-ok', text: `定着済み ${stats.mastered}/${stats.total}` }),
@@ -2377,6 +2433,7 @@
         h('div', { class: 'field' }, [h('label', { text: '単元' }), unitSel]),
         h('div', { class: 'field' }, [h('label', { text: '問題数' }), countSel]),
         h('div', { class: 'field' }, [h('label', { text: '形式（小1向け切替可）' }), modeSel]),
+        h('div', { class: 'field' }, [h('label', { text: 'プリント番号（自動）' }), printNoIn]),
       ]),
       h('div', { class: 'row-between' }, [
         showNameCheck,
@@ -2405,6 +2462,9 @@
                 mode: currentSheet.mode, unit: currentSheet.unit, problemIds: currentSheet.problemIds,
                 gradedRecordId: '', createdAt: currentSheet.createdAt, updatedAt: new Date().toISOString(),
               };
+              if (Number.isInteger(Number(currentSheet.printNo)) && Number(currentSheet.printNo) > 0) {
+                sp.printNo = Number(currentSheet.printNo);
+              }
               prints = K.mergeById(prints, [sp], 'updatedAt');
               persistLocal();
               openGradeFromPrint(sp);
@@ -2453,13 +2513,15 @@
           ? h('div', { class: 'recent-prints-list' }, recent.map((p) => {
             const ch = settings.children.find((c) => c.id === p.childId);
             const graded = !!p.gradedRecordId;
+            const subj = K.subjectName(p.subject || 'kanji', C);
+            const pNoStr = K.formatPrintNo(p.printNo, C);
             return h('button', {
               type: 'button',
               class: 'recent-item',
               onclick: () => openGradeFromPrint(p),
             }, [
               h('div', {}, [
-                h('strong', { text: `${p.date}　${ch ? ch.name : p.childId}（小${p.grade}・${p.problemIds.length}問）` }),
+                h('strong', { text: `${p.date}　${ch ? ch.name : p.childId}（${subj}${pNoStr ? ` ${pNoStr}` : ''}・小${p.grade}・${p.problemIds.length}問）` }),
                 h('div', { class: 'muted', text: `ID: ${p.code}　${p.mode === 'trace' ? 'なぞり書き' : 'かきとりテスト'}${p.unit ? ' / ' + p.unit : ''}` }),
               ]),
               h('span', { class: `badge ${graded ? 'badge-ok' : 'badge-warn'}`, text: graded ? '採点済み' : '未採点' }),
@@ -2528,11 +2590,12 @@
       },
     }, settings.children.map((c) => h('option', { value: c.id, text: `${c.name}（小${c.grade}）`, selected: c.id === gs.childId })));
 
+    const gsNoStr = K.formatPrintNo(gs.printNo, C);
     root.append(h('div', { class: 'row-between', style: { 'margin-bottom': '12px' } }, [
       h('div', { class: 'row' }, [
         h('button', { type: 'button', class: 'btn btn-sm', text: '← 別のプリントを選ぶ', onclick: () => { gradeSession = null; renderMain(); } }),
         gradeChildSel,
-        h('span', { class: 'muted', text: `小${gs.grade}プリント ID: ${gs.code}` }),
+        h('span', { class: 'muted', text: `小${gs.grade} ${K.subjectName(gs.subject, C)}${gsNoStr ? ` ${gsNoStr}` : ''}（ID: ${gs.code}）` }),
       ]),
       h('label', { class: 'row', style: { 'font-size': '13px' } }, [
         h('span', { text: '学習日:' }),
@@ -2643,7 +2706,7 @@
 
     const dupBox = existingSamePrint.length
       ? h('div', { class: 'dup-box' }, [
-        h('strong', { text: `このプリント（ID: ${gs.code}）はすでに採点済みです（${existingSamePrint.length}件）` }),
+        h('strong', { text: `このプリント（${gsNoStr ? `${gsNoStr}・` : ''}ID: ${gs.code}）はすでに採点済みです（${existingSamePrint.length}件）` }),
         h('label', {}, [
           h('input', {
             type: 'radio', name: 'dupMode', value: 'replace', checked: gs.dupMode !== 'add',
@@ -2879,6 +2942,7 @@
       childRecs.length
         ? h('div', { class: 'album-grid' }, childRecs.map((rec) => {
           const subj = K.subjectName(rec.subject, C);
+          const pNoStr = K.formatPrintNo(recordPrintNo(rec), C);
           const sheets = K.sheetsOf(rec);
           const hasScore = rec.score !== null && rec.score !== undefined && rec.score !== '';
           const pillText = hasScore ? `${rec.score}点` : `${sheets}枚`;
@@ -2907,7 +2971,7 @@
           }, [
             thumb,
             h('div', { class: 'album-meta' }, [
-              h('div', { class: 'album-date', text: rec.mode === 'quick' ? `${rec.date}・${subj} ${sheets}枚` : `${rec.date}・${subj}（${rec.correct}/${rec.total}問）` }),
+              h('div', { class: 'album-date', text: rec.mode === 'quick' ? `${rec.date}・${subj} ${sheets}枚` : `${rec.date}・${subj}${pNoStr ? ` ${pNoStr}` : ''}（${rec.correct}/${rec.total}問）` }),
               rec.comment ? h('div', { class: 'album-comment', text: rec.comment }) : null,
             ]),
           ]);
