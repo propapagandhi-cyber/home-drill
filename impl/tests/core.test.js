@@ -263,3 +263,78 @@ describe('Quick-log & Allowance (v1.5)', () => {
     assert.deepEqual(next.pay.map((x) => x.id), ['p1']);
   });
 });
+
+describe('v1.8 record correction, mismatch prevention & stroke data', () => {
+  const Strokes = require('../src/vendor/kanji-strokes.js');
+
+  it('rebuildProgress replays active records and resets removed items to unseen with fresh timestamp', () => {
+    const records = [
+      { id: 'r1', date: '2026-12-15', childId: 'p2', results: { 'k3-001': true, 'k3-002': false }, savedAt: '2026-12-15T09:00:00Z' },
+      { id: 'r2', date: '2026-12-15', childId: 'p2', results: { 'k1-001': true }, savedAt: '2026-12-15T09:10:00Z', deleted: true },
+      { id: 'r3', date: '2026-12-15', childId: 'p3', results: { 'k1-001': true, 'k1-002': false }, savedAt: '2026-12-15T09:20:00Z' },
+    ];
+    const oldP2 = {
+      items: {
+        'k3-001': { status: 'review', streak: 1, wrongCount: 0, lastDate: '2026-12-15', nextReviewDate: '2026-12-22', updatedAt: '2026-12-15T09:00:00Z' },
+        'k1-001': { status: 'mastered', streak: 3, wrongCount: 0, lastDate: '2026-12-15', nextReviewDate: '2027-01-14', updatedAt: '2026-12-15T09:15:00Z' },
+      },
+    };
+    const nowIso = '2026-12-15T10:00:00.000Z';
+    const rebuiltP2 = K.rebuildProgress(records, 'p2', oldP2, nowIso, C);
+    assert.equal(rebuiltP2.items['k3-001'].status, 'review');
+    assert.equal(rebuiltP2.items['k3-001'].streak, 1);
+    assert.equal(rebuiltP2.items['k3-002'].wrongCount, 1);
+    assert.equal(rebuiltP2.items['k3-002'].nextReviewDate, '2026-12-18');
+    // Misplaced k1-001 is reset to unseen with newer updatedAt so localStorage caches merge cleanly
+    assert.equal(rebuiltP2.items['k1-001'].status, 'unseen');
+    assert.equal(rebuiltP2.items['k1-001'].streak, 0);
+    assert.equal(rebuiltP2.items['k1-001'].updatedAt, nowIso);
+    const mergedWithStale = K.mergeProgressItems(oldP2.items, rebuiltP2.items);
+    assert.equal(mergedWithStale['k1-001'].status, 'unseen');
+
+    const rebuiltP3 = K.rebuildProgress(records, 'p3', { items: {} }, nowIso, C);
+    assert.equal(rebuiltP3.items['k1-001'].streak, 1);
+    assert.equal(rebuiltP3.items['k1-002'].wrongCount, 1);
+    assert.equal(rebuiltP3.items['k1-002'].nextReviewDate, '2026-12-18');
+  });
+
+  it('findGradeMismatch suggests matching sibling when grade differs from active child', () => {
+    const kids = [
+      { id: 'p2', name: '長男', grade: 3 },
+      { id: 'p3', name: '次男', grade: 1 },
+    ];
+    assert.equal(K.findGradeMismatch(kids, kids[0], 3), null);
+    const m = K.findGradeMismatch(kids, kids[0], 1);
+    assert.ok(m);
+    assert.equal(m.suggested.id, 'p3');
+    const mNoMatch = K.findGradeMismatch(kids, kids[0], 5);
+    assert.ok(mNoMatch);
+    assert.equal(mNoMatch.suggested, null);
+  });
+
+  it('findActivePrintRecords finds non-deleted records for the same print code or ID', () => {
+    const records = [
+      { id: 'r1', printCode: 'GVFN', printId: 'p_1', mode: 'test', deleted: true },
+      { id: 'r2', printCode: 'GVFN', printId: 'p_1', mode: 'test' },
+      { id: 'r3', printCode: '', printId: '', mode: 'quick' },
+    ];
+    const found = K.findActivePrintRecords(records, 'gvfn', 'p_1');
+    assert.deepEqual(found.map((r) => r.id), ['r2']);
+  });
+
+  it('bundled kanji-strokes.js covers every character in built-in KANJI_PROBLEMS answers', () => {
+    const chars = new Set();
+    for (const p of D.KANJI_PROBLEMS) {
+      for (const ch of [...String(p.answer || '')]) chars.add(ch);
+      if (p.kanji) chars.add(p.kanji);
+    }
+    const missing = [];
+    for (const ch of chars) {
+      const entry = Strokes[ch];
+      if (!entry || !Array.isArray(entry.p) || !Array.isArray(entry.n) || entry.p.length === 0 || entry.n.length !== entry.p.length * 2) {
+        missing.push(ch);
+      }
+    }
+    assert.deepEqual(missing, []);
+  });
+});
