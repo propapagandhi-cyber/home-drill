@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.8（2026-12-15）';
+  const VERSION = '1.9（2026-12-15）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -97,6 +97,7 @@
     count: C.defaultQuestionCount,
     mode: 'test',
     showName: C.defaultShowNameOnPrint !== false,
+    avoidPending: true,
   };
   let currentSheet = null; // { id, code, date, childId, subject, grade, mode, unit, problemIds, problems, payload }
 
@@ -207,6 +208,7 @@
 
   function applyPull(got) {
     let settingsAdopted = false;
+    let printInputsChanged = false;
     for (const f of got.files) {
       if (f.kind === 'drillSettings' && f.settings) {
         if ((f.settings.updatedAt || 0) >= (settings.updatedAt || 0)) {
@@ -220,17 +222,20 @@
         const others = records.filter((r) => !String(r.date || '').startsWith(y));
         const localYear = records.filter((r) => String(r.date || '').startsWith(y));
         records = others.concat(K.mergeById(f.records || [], localYear, 'savedAt'));
+        printInputsChanged = true;
       } else if (f.kind === 'drillPrintsYear') {
         const y = String(f.year);
         const others = prints.filter((p) => !String(p.date || '').startsWith(y));
         const localYear = prints.filter((p) => String(p.date || '').startsWith(y));
         prints = others.concat(K.mergeById(f.prints || [], localYear, 'updatedAt'));
+        printInputsChanged = true;
       } else if (f.kind === 'drillProgress' && f.progress) {
         const cur = progressByChild[f.childId] || { items: {} };
         progressByChild[f.childId] = {
           items: K.mergeProgressItems(f.progress.items || {}, cur.items || {}),
           updatedAt: Math.max(Number(f.progress.updatedAt) || 0, Number(cur.updatedAt) || 0),
         };
+        printInputsChanged = true;
       } else if (f.kind === 'drillCustomProblems' && f.custom) {
         customProblems = K.mergeById(f.custom.problems || [], customProblems, 'updatedAt');
       } else if (f.kind === 'routineConfig' && f.routineConfig && Array.isArray(f.routineConfig.people)) {
@@ -247,6 +252,9 @@
     if (settingsAdopted && !settings.children.some((c) => c.id === selChildId) && settings.children[0]) {
       selChildId = settings.children[0].id;
       save(LS.sel, selChildId);
+    }
+    if (printInputsChanged && currentSheet && !prints.some((p) => p.id === currentSheet.id)) {
+      currentSheet = buildSheet(printOpts);
     }
     persistLocal();
   }
@@ -337,7 +345,9 @@
     });
     if (!filtered.length) return null;
     const count = Math.min(Math.max(Number(opts.count) || C.defaultQuestionCount, C.minQuestionCount), C.maxQuestionCount);
-    const { problems: chosen, breakdown } = K.selectProblemsWithMeta(filtered, childProgress(ch.id), count, today(), Math.random, C);
+    const pending = K.pendingPrintProblemIds(prints, records, ch.id, today(), C, { subject: opts.subject, grade: opts.grade });
+    const selectOpts = opts.avoidPending !== false && pending.problemIds.size ? { excludeIds: pending.problemIds } : null;
+    const { problems: chosen, breakdown } = K.selectProblemsWithMeta(filtered, childProgress(ch.id), count, today(), Math.random, C, selectOpts);
     const code = K.generatePrintCode(prints.map((p) => p.code), Math.random, C);
     const dt = today();
     const sheet = {
@@ -400,6 +410,7 @@
       });
     }
     window.print();
+    renderMain();
   }
 
   // ---------- Score overlay & 100-pt Hanamaru on Canvas ----------
@@ -2325,6 +2336,30 @@
       ])
       : null;
 
+    const pending = K.pendingPrintProblemIds(prints, records, ch.id, today(), C, { subject: printOpts.subject, grade: printOpts.grade });
+    const currentAlreadyPrinted = !!(currentSheet && prints.some((p) => p.id === currentSheet.id));
+    const pendingBanner = pending.printCount > 0
+      ? h('div', { class: 'info-banner' }, [
+        h('span', {
+          text: currentAlreadyPrinted
+            ? `このプリント（ID: ${currentSheet.code}）を印刷履歴に記録しました。次の日分を印刷するには「次のプリントを作る」を押してください（未採点 ${pending.printCount}枚・${pending.problemIds.size}問を自動で避けます）。`
+            : `未採点の印刷プリントが ${pending.printCount}枚（${pending.problemIds.size}問）あります。${printOpts.avoidPending !== false ? '重複しない問題を自動で選んでいます。' : '未採点分も出題対象に含めています。'}`,
+        }),
+        h('label', { class: 'row', style: { 'font-size': '12px', cursor: 'pointer', 'font-weight': '600' } }, [
+          h('input', {
+            type: 'checkbox',
+            checked: printOpts.avoidPending !== false,
+            onchange: (e) => {
+              printOpts.avoidPending = e.target.checked;
+              currentSheet = buildSheet(printOpts);
+              renderAll();
+            },
+          }),
+          h('span', { text: '未採点分を避ける' }),
+        ]),
+      ])
+      : null;
+
     root.append(h('section', { class: 'card no-print' }, [
       h('div', { class: 'row-between', style: { 'margin-bottom': '10px' } }, [
         h('h2', { style: { margin: 0 }, text: `${ch.name} のプリント作成` }),
@@ -2335,6 +2370,7 @@
         ]),
       ]),
       mismatchBanner,
+      pendingBanner,
       h('div', { class: 'form-grid' }, [
         h('div', { class: 'field' }, [h('label', { text: '教科' }), subjectSel]),
         h('div', { class: 'field' }, [h('label', { text: '学年' }), gradeSel]),
@@ -2347,8 +2383,8 @@
         h('div', { class: 'row' }, [
           h('button', {
             type: 'button',
-            class: 'btn',
-            text: '自動出題で作り直す',
+            class: `btn${currentAlreadyPrinted ? ' btn-primary' : ''}`,
+            text: '次のプリントを作る',
             onclick: () => {
               currentSheet = buildSheet(printOpts);
               if (!currentSheet) toast('この条件の問題がまだありません（設定から追加できます）');
@@ -2376,7 +2412,7 @@
           }),
           h('button', {
             type: 'button',
-            class: 'btn btn-primary',
+            class: `btn${currentAlreadyPrinted ? '' : ' btn-primary'}`,
             disabled: !currentSheet,
             text: 'A4 印刷する',
             onclick: recordAndPrintSheet,

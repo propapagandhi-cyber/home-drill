@@ -338,3 +338,36 @@ describe('v1.8 record correction, mismatch prevention & stroke data', () => {
     assert.deepEqual(missing, []);
   });
 });
+
+describe('v1.9 batch printing pending-print avoidance', () => {
+  it('collects only recent ungraded print problem IDs for the child and skips them on next sheet', () => {
+    const g1 = D.GRADE_1_PROBLEMS;
+    const sheet1Ids = g1.slice(0, 10).map((p) => p.id);
+    const prints = [
+      { id: 'p_old', code: 'OLD1', date: '2026-12-01', childId: 'p3', subject: 'kanji', grade: 1, problemIds: ['k1-050'], gradedRecordId: '' },
+      { id: 'p_graded', code: 'GRD1', date: '2026-12-15', childId: 'p3', subject: 'kanji', grade: 1, problemIds: ['k1-060'], gradedRecordId: 'r_1' },
+      { id: 'p_other', code: 'OTH1', date: '2026-12-15', childId: 'p2', subject: 'kanji', grade: 1, problemIds: ['k1-070'], gradedRecordId: '' },
+      { id: 'p_pend', code: 'PND1', date: '2026-12-15', childId: 'p3', subject: 'kanji', grade: 1, problemIds: sheet1Ids, gradedRecordId: '' },
+    ];
+    const pending = K.pendingPrintProblemIds(prints, [], 'p3', '2026-12-15', C, { subject: 'kanji', grade: 1 });
+    assert.equal(pending.printCount, 1);
+    assert.equal(pending.problemIds.size, 10);
+    assert.ok(pending.problemIds.has('k1-001'));
+    assert.ok(!pending.problemIds.has('k1-050')); // older than pendingPrintDays (7)
+    assert.ok(!pending.problemIds.has('k1-060')); // already graded
+    assert.ok(!pending.problemIds.has('k1-070')); // other child
+
+    // Next 10 problems should skip k1-001..k1-010 and pick k1-011..k1-020
+    const next10 = K.selectProblems(g1, { items: {} }, 10, '2026-12-15', () => 0.5, C, { excludeIds: pending.problemIds });
+    assert.equal(next10.length, 10);
+    assert.deepEqual(next10.map((p) => p.id), g1.slice(10, 20).map((p) => p.id));
+
+    // Fallback: if remaining non-pending pool < count, fills from deferred pool without duplicates
+    const smallPool = g1.slice(0, 12);
+    const filled = K.selectProblems(smallPool, { items: {} }, 10, '2026-12-15', () => 0.5, C, { excludeIds: pending.problemIds });
+    assert.equal(filled.length, 10);
+    assert.equal(new Set(filled.map((p) => p.id)).size, 10);
+    assert.ok(filled.some((p) => p.id === 'k1-011'));
+    assert.ok(filled.some((p) => p.id === 'k1-012'));
+  });
+});
