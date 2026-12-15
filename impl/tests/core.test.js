@@ -168,3 +168,98 @@ describe('Print payload & prompt parsing (R-4, R-7)', () => {
     ]);
   });
 });
+
+describe('Quick-log & Allowance (v1.5)', () => {
+  it('counts sheets from quick-log records and excludes null scores from scoreSeries', () => {
+    const recs = [
+      { id: 'r1', date: '2026-12-14', childId: 'p2', subject: 'kanji', score: 90, savedAt: '2026-12-14T08:00:00Z' },
+      { id: 'q1', date: '2026-12-14', childId: 'p2', subject: 'math', mode: 'quick', sheets: 2, score: null, savedAt: '2026-12-14T09:00:00Z' },
+    ];
+    const day = K.sheetsOn(recs, 'p2', '2026-12-14');
+    assert.equal(day.sheets, 3);
+    assert.deepEqual(day.subjects, ['kanji', 'math']);
+    assert.equal(K.scoreSeries(recs, { childId: 'p2' }).length, 1);
+  });
+
+  it('computes weekly allowance with per-child goals, per-child yen tables, and consecutive reset', () => {
+    const settings = K.normalizeSettings({
+      since: '2026-12-07',
+      children: [
+        { id: 'p2', name: '長男', grade: 3, routineId: 'p2', goalW: 1, goalH: 2 }, // 5*1 + 2*2 = 9 sheets/week
+        { id: 'p3', name: '次男', grade: 1, routineId: 'p3', goalW: 1, goalH: 1 }, // 7 sheets/week
+      ],
+    }, C);
+    const rules = {
+      kids: ['p2', 'p3'],
+      start: '2026-12-07',
+      yen: [100, 200, 300],
+      kidYen: { p3: [50, 100, 150] },
+      usePianoSick: true,
+      updatedAt: 1,
+    };
+    const records = [
+      // Week 1 (2026-12-07..13): p2 does 9 sheets (ok -> 100), p3 does 7 sheets (ok -> 50)
+      { id: 'a1', date: '2026-12-07', childId: 'p2', subject: 'kanji', sheets: 5 },
+      { id: 'a2', date: '2026-12-12', childId: 'p2', subject: 'kanji', sheets: 4 },
+      { id: 'b1', date: '2026-12-07', childId: 'p3', subject: 'kanji', sheets: 7 },
+      // Week 2 (2026-12-14..20): p2 does 9 sheets (ok -> 200), p3 does 3 sheets (miss -> 0)
+      { id: 'a3', date: '2026-12-14', childId: 'p2', subject: 'kanji', sheets: 9 },
+      { id: 'b2', date: '2026-12-14', childId: 'p3', subject: 'kanji', sheets: 3 },
+      // Week 3 (2026-12-21..27): p3 recovers with 7 sheets (restarts at week 1 -> 50)
+      { id: 'b3', date: '2026-12-21', childId: 'p3', subject: 'kanji', sheets: 7 },
+    ];
+    const st = { rules, weeks: {}, pay: [{ id: 'pay1', date: '2026-12-21', person: 'p2', yen: 100, at: '2026-12-21T00:00:00Z' }] };
+    const s2 = K.allowSummary(settings.children[0], records, st, rules, '2026-12-07', '2026-12-28', { cfg: C });
+    assert.deepEqual(s2.weeks.map((w) => [w.ok, w.n, w.yen]), [[true, 1, 100], [true, 2, 200], [false, 0, 0]]);
+    assert.equal(s2.earned, 300);
+    assert.equal(s2.paid, 100);
+    assert.equal(s2.left, 200);
+
+    const s3 = K.allowSummary(settings.children[1], records, st, rules, '2026-12-07', '2026-12-28', { cfg: C });
+    assert.deepEqual(s3.weeks.map((w) => [w.ok, w.n, w.yen]), [[true, 1, 50], [false, 0, 0], [true, 1, 50]]);
+    assert.equal(s3.left, 100);
+  });
+
+  it('honors sick days from both HomeDrill and piano-log (rest week preserves streak)', () => {
+    const ch = K.normalizeChild({ id: 'p2', name: '長男', grade: 3, routineId: 'p2', goalW: 1, goalH: 1 }, 0);
+    const rules = { kids: ['p2'], start: '2026-12-07', yen: [100, 200, 300], kidYen: {}, usePianoSick: true, updatedAt: 1 };
+    const pianoSick = {};
+    // Entire week 2 (2026-12-14..20) marked sick in piano-log
+    for (let i = 0; i < 7; i++) pianoSick[K.addDays('2026-12-14', i)] = ['p2'];
+    const drillSick = { '2026-12-08': ['p2'] }; // 1 sick day in week 1 -> goal shrinks 7 -> 6
+    const records = [
+      { id: 'w1', date: '2026-12-07', childId: 'p2', subject: 'kanji', sheets: 6 },
+      { id: 'w3', date: '2026-12-21', childId: 'p2', subject: 'kanji', sheets: 7 },
+    ];
+    const weeks = K.allowWeeks(ch, records, {}, rules, '2026-12-07', '2026-12-28', false, { drillSick, pianoSick, cfg: C });
+    assert.equal(weeks[0].ok, true);
+    assert.equal(weeks[0].goal, 6);
+    assert.equal(weeks[0].yen, 100);
+    assert.equal(weeks[1].rest, true);
+    assert.equal(weeks[1].n, 1);
+    assert.equal(weeks[1].yen, 0);
+    assert.equal(weeks[2].ok, true);
+    assert.equal(weeks[2].n, 2);
+    assert.equal(weeks[2].yen, 200);
+    // studyStreak skips sick day
+    const streak = K.studyStreak([
+      { date: '2026-12-07', childId: 'p2' },
+      { date: '2026-12-09', childId: 'p2' },
+    ], ch, '2026-12-09', { drillSick, pianoSick, usePianoSick: true });
+    assert.equal(streak, 2);
+  });
+
+  it('merges allowance operations safely via applyAllowOps', () => {
+    const base = { rules: { kids: ['p2'], start: '2026-12-07', yen: [100, 200], updatedAt: 10 }, weeks: { '2026-12-07': { p2: { ok: true, done: 7, goal: 7, n: 1, yen: 100 } } }, pay: [] };
+    const next = K.applyAllowOps(base, [
+      { op: 'settle', weeks: { '2026-12-07': { p2: { ok: false, done: 0, goal: 7, n: 0, yen: 0 } }, '2026-12-14': { p2: { ok: true, done: 7, goal: 7, n: 2, yen: 200 } } } },
+      { op: 'pay', pay: { id: 'p1', date: '2026-12-21', person: 'p2', yen: 100, at: '2026-12-21T00:00:00Z' } },
+      { op: 'pay', pay: { id: 'p1', date: '2026-12-21', person: 'p2', yen: 100, at: '2026-12-21T00:00:00Z' } }, // duplicate ignored
+      { op: 'pay', pay: { id: 'p2', date: '2026-12-22', person: 'p2', yen: 50, at: '2026-12-22T00:00:00Z' } },
+      { op: 'unpay', id: 'p2' },
+    ]);
+    assert.equal(next.weeks['2026-12-07'].p2.yen, 100); // already settled week untouched
+    assert.equal(next.weeks['2026-12-14'].p2.yen, 200);
+    assert.deepEqual(next.pay.map((x) => x.id), ['p1']);
+  });
+});

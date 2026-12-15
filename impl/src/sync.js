@@ -16,6 +16,7 @@
 
   function parseFile(kind, text) {
     if (kind.kind === 'drillSettings') return { settings: L.json(text) };
+    if (kind.kind === 'drillAllowance') return { allowance: L.parseAllowance(text) };
     if (kind.kind === 'drillYear') return { records: L.parseDrillYear(text) };
     if (kind.kind === 'drillPrintsYear') return { prints: L.parseDrillPrintsYear(text) };
     if (kind.kind === 'drillProgress') return { progress: L.json(text) };
@@ -66,6 +67,7 @@
             schema: L.SCHEMA,
             updatedAt: settings.updatedAt || Date.now(),
             since: settings.since || '',
+            sick: settings.sick || {},
             children: settings.children || [],
           };
           return { text: L.formatJson(mine), value: mine };
@@ -123,6 +125,16 @@
           };
           return { text: L.formatJson(next), value: next };
         }, 'drill: custom problems');
+        known[path] = r.sha;
+        return r.value;
+      },
+
+      async pushAllowOps(ops) {
+        const path = L.drillAllowance;
+        const r = await store.update(path, (text) => {
+          const next = Core.applyAllowOps(text ? L.parseAllowance(text) : {}, ops || []);
+          return { text: L.formatAllowance(next), value: next };
+        }, 'drill: allowance');
         known[path] = r.sha;
         return r.value;
       },

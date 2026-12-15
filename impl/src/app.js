@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.4（2026-12-12）';
+  const VERSION = '1.5（2026-12-15）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -51,6 +51,9 @@
     files: 'hd.files',
     sel: 'hd.sel',
     routinePeople: 'hd.routinePeople',
+    allow: 'hd.allow',
+    allowQ: 'hd.allowQ',
+    pianoSick: 'hd.pianoSick',
   };
   function load(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ } }
@@ -62,6 +65,9 @@
   let progressByChild = load(LS.progress, {}); // { [childId]: { items: { ... } } }
   let customProblems = load(LS.custom, []);
   let routinePeople = load(LS.routinePeople, []); // hint from routine/config.json or piano/settings.json
+  let allowBase = load(LS.allow, null) || {};
+  let allowQ = load(LS.allowQ, []);
+  let pianoSick = load(LS.pianoSick, null) || {};
   let selChildId = load(LS.sel, '') || (settings.children[0] && settings.children[0].id) || 'p2';
 
   let conn = load(LS.conn, null);
@@ -103,6 +109,69 @@
   // Album state
   let albumShowKanjiMap = false;
 
+  // Quick-log state (2-A: print-free subject recording)
+  const quickOpts = {
+    date: '',
+    subject: 'kanji',
+    sheets: 1,
+    score: '',
+    comment: '',
+  };
+
+  // ---------- allowance helpers ----------
+  const WEEK_JA = ['日', '月', '火', '水', '木', '金', '土'];
+  const yen = (n) => `${Math.round(n || 0).toLocaleString('ja-JP')}円`;
+  const md = (dk) => { const d = K.fromKey(dk); return `${d.getMonth() + 1}/${d.getDate()}`; };
+  const fmtMdW = (dk) => { const d = K.fromKey(dk); return `${d.getMonth() + 1}/${d.getDate()}(${WEEK_JA[d.getDay()]})`; };
+  const allowState = () => K.applyAllowOps(allowBase, allowQ);
+  const allowRules = (st) => (st || allowState()).rules || K.defaultAllowRules(settings, records, today(), C);
+  const allowOpts = () => ({ drillSick: settings.sick || {}, pianoSick: pianoSick || {}, cfg: C });
+  let allowFlushing = null;
+
+  function persistAllow() {
+    save(LS.allow, allowBase);
+    save(LS.allowQ, allowQ);
+  }
+  function pushAllow(op) {
+    allowQ.push(op);
+    persistAllow();
+    flushAllow();
+  }
+  async function flushAllow() {
+    if (!sync || !allowQ.length) return;
+    if (allowFlushing) return allowFlushing;
+    allowFlushing = (async () => {
+      try {
+        while (allowQ.length) {
+          const ops = allowQ.slice();
+          const next = await sync.pushAllowOps(ops);
+          allowBase = next;
+          allowQ = allowQ.slice(ops.length);
+          persistAllow();
+        }
+      } catch (e) {
+        syncKind = (e && e.kind) || 'unknown';
+        syncState = syncKind === 'offline' ? 'offline' : 'error';
+      }
+    })().finally(() => {
+      allowFlushing = null;
+      renderSync();
+    });
+    return allowFlushing;
+  }
+  function settleAllow() {
+    const op = K.buildSettleOp(settings, records, allowState(), today(), allowOpts());
+    if (op) pushAllow(op);
+  }
+  function rejudgeFrom(dateKey) {
+    if (!K.isDate(dateKey)) return;
+    const mon = K.mondayOf(dateKey);
+    if (mon >= K.mondayOf(today())) return;
+    const st = allowState();
+    if (!Object.keys(st.weeks || {}).some((k) => k >= mon)) return;
+    pushAllow({ op: 'rejudge', from: mon, weeks: K.recalcWeeks(settings, records, st, today(), mon, allowOpts()) });
+  }
+
   // ---------- cloud sync ----------
   const SYNC_MSG = {
     auth: '接続できません（接続コードの期限切れかもしれません）。設定を確認してください',
@@ -132,6 +201,8 @@
     save(LS.custom, customProblems);
     save(LS.routinePeople, routinePeople);
     save(LS.files, fileShas);
+    save(LS.pianoSick, pianoSick);
+    persistAllow();
   }
 
   function applyPull(got) {
@@ -142,6 +213,8 @@
           settings = K.normalizeSettings(f.settings, C);
           settingsAdopted = true;
         }
+      } else if (f.kind === 'drillAllowance' && f.allowance) {
+        allowBase = f.allowance;
       } else if (f.kind === 'drillYear') {
         const y = String(f.year);
         const others = records.filter((r) => !String(r.date || '').startsWith(y));
@@ -162,8 +235,13 @@
         customProblems = K.mergeById(f.custom.problems || [], customProblems, 'updatedAt');
       } else if (f.kind === 'routineConfig' && f.routineConfig && Array.isArray(f.routineConfig.people)) {
         routinePeople = f.routineConfig.people.map((p) => ({ id: p.id, name: p.name, color: p.color || 0 }));
-      } else if (f.kind === 'pianoSettings' && f.pianoSettings && Array.isArray(f.pianoSettings.people) && !routinePeople.length) {
-        routinePeople = f.pianoSettings.people.map((p) => ({ id: p.id, name: p.name, color: p.color || 0 }));
+      } else if (f.kind === 'pianoSettings' && f.pianoSettings) {
+        if (f.pianoSettings.sick && typeof f.pianoSettings.sick === 'object') {
+          pianoSick = f.pianoSettings.sick;
+        }
+        if (Array.isArray(f.pianoSettings.people) && !routinePeople.length) {
+          routinePeople = f.pianoSettings.people.map((p) => ({ id: p.id, name: p.name, color: p.color || 0 }));
+        }
       }
     }
     if (settingsAdopted && !settings.children.some((c) => c.id === selChildId) && settings.children[0]) {
@@ -180,8 +258,10 @@
     syncState = 'wait';
     renderSync();
     try {
+      await flushAllow();
       applyPull(await sync.pull());
       syncState = 'ok';
+      if (!allowQ.length) settleAllow();
     } catch (e) {
       syncKind = (e && e.kind) || 'unknown';
       syncState = syncKind === 'offline' ? 'offline' : 'error';
@@ -633,10 +713,98 @@
     }
 
     toast(`${score}点で保存しました！`);
+    rejudgeFrom(dt);
     gradeSession = null;
     view = 'album';
     renderAll();
     window.scrollTo(0, 0);
+  }
+
+  async function saveQuickRecord() {
+    const ch = child();
+    const dt = K.isDate(quickOpts.date) ? quickOpts.date : today();
+    const yr = Number(dt.slice(0, 4));
+    const sheets = Math.max(1, Math.min(10, Math.round(Number(quickOpts.sheets) || 1)));
+    const rawScore = String(quickOpts.score || '').trim();
+    const score = rawScore !== '' && Number.isFinite(Number(rawScore)) ? Math.max(0, Math.min(100, Math.round(Number(rawScore)))) : null;
+    const nowIso = new Date().toISOString();
+    const recId = `q_${dt.replace(/-/g, '')}_${Date.now().toString(36)}`;
+    const record = {
+      id: recId,
+      date: dt,
+      childId: ch.id,
+      subject: quickOpts.subject || 'kanji',
+      grade: ch.grade,
+      mode: 'quick',
+      sheets,
+      printId: '',
+      printCode: '',
+      score,
+      correct: 0,
+      total: 0,
+      results: {},
+      imagePath: '',
+      comment: String(quickOpts.comment || '').trim(),
+      savedAt: nowIso,
+    };
+    records = K.mergeById(records, [record], 'savedAt');
+    if (!settings.since || dt < settings.since) {
+      settings.since = dt;
+      settings.updatedAt = Date.now();
+    }
+    persistLocal();
+
+    if (sync) {
+      syncState = 'saving';
+      renderSync();
+      try {
+        const mergedRecs = await sync.pushRecords(yr, [record]);
+        const yStr = String(yr);
+        records = records.filter((r) => !String(r.date || '').startsWith(yStr)).concat(mergedRecs);
+        if (!fileShas[L.drillSettings]) await sync.pushSettings(settings);
+        syncState = 'ok';
+        persistLocal();
+      } catch (e) {
+        syncKind = (e && e.kind) || 'unknown';
+        syncState = syncKind === 'offline' ? 'offline' : 'error';
+      }
+      renderSync();
+    }
+
+    rejudgeFrom(dt);
+    quickOpts.score = '';
+    quickOpts.comment = '';
+    toast(`${K.subjectName(record.subject, C)} ${sheets}枚を記録しました！`);
+    view = 'album';
+    renderAll();
+    window.scrollTo(0, 0);
+  }
+
+  async function deleteRecord(rec) {
+    const nowIso = new Date().toISOString();
+    const deleted = Object.assign({}, rec, { deleted: true, savedAt: nowIso });
+    records = K.mergeById(records, [deleted], 'savedAt');
+    persistLocal();
+    if (sync) {
+      syncState = 'saving';
+      renderSync();
+      try {
+        const yr = Number(String(rec.date).slice(0, 4));
+        const mergedRecs = await sync.pushRecords(yr, [deleted]);
+        const yStr = String(yr);
+        records = records.filter((r) => !String(r.date || '').startsWith(yStr)).concat(mergedRecs);
+        syncState = 'ok';
+        persistLocal();
+      } catch (e) {
+        syncKind = (e && e.kind) || 'unknown';
+        syncState = syncKind === 'offline' ? 'offline' : 'error';
+      }
+      renderSync();
+    }
+    rejudgeFrom(rec.date);
+    closeModal();
+    toast('記録を消しました');
+    renderAll();
   }
 
   // ---------- QR Scanner Modal (BarcodeDetector + vendored jsQR for iPad Safari + photo fallback) ----------
@@ -817,12 +985,18 @@
     const panel = $('modal-panel');
     panel.textContent = '';
     const ch = settings.children.find((c) => c.id === rec.childId);
+    const subj = K.subjectName(rec.subject, C);
+    const sheets = K.sheetsOf(rec);
+    const hasScore = rec.score !== null && rec.score !== undefined && rec.score !== '';
+    const badgeText = rec.mode === 'quick'
+      ? `${subj} ${sheets}枚${hasScore ? `（${rec.score}点）` : ''}`
+      : `${subj} ${rec.score}点（${rec.correct}/${rec.total}）`;
     const title = `${rec.date}　${ch ? ch.name : rec.childId}（小${rec.grade}）`;
     panel.append(
       h('div', { class: 'row-between', style: { 'margin-bottom': '10px' } }, [
         h('div', {}, [
           h('strong', { text: title }),
-          h('span', { class: 'badge badge-bad', style: { 'margin-left': '8px' }, text: `${rec.score}点（${rec.correct}/${rec.total}）` }),
+          h('span', { class: 'badge badge-primary', style: { 'margin-left': '8px' }, text: badgeText }),
         ]),
         h('button', { type: 'button', class: 'btn btn-sm', text: '閉じる', onclick: closeModal }),
       ]),
@@ -863,11 +1037,350 @@
           ]),
         )),
       );
-    } else {
+    } else if (rec.mode !== 'quick') {
       panel.append(h('p', { class: 'badge badge-ok', text: 'ぜんもん せいかい！すばらしい！' }));
     }
 
+    const delBtn = h('button', { type: 'button', class: 'btn btn-sm btn-danger', text: 'この記録を消す' });
+    delBtn.addEventListener('click', () => {
+      if (!delBtn.dataset.sure) {
+        delBtn.dataset.sure = '1';
+        delBtn.textContent = '本当に消す（もう一度押す）';
+        setTimeout(() => { delete delBtn.dataset.sure; delBtn.textContent = 'この記録を消す'; }, 4000);
+        return;
+      }
+      deleteRecord(rec);
+    });
+    panel.append(h('div', { class: 'row', style: { 'margin-top': '14px', 'justify-content': 'flex-end' } }, [delBtn]));
+
     $('modal').hidden = false;
+  }
+
+  // ---------- Allowance History & Parent Admin Modal ----------
+  function allowHistRows(kidId, st, editable, onMutate) {
+    const ch = settings.children.find((c) => c.id === kidId);
+    const rules = allowRules(st);
+    const since = K.sinceKey(settings, records, today());
+    const opts = allowOpts();
+    const weeks = ch ? K.allowWeeks(ch, records, st, rules, since, today(), false, opts) : [];
+    const rows = weeks.map((e) => {
+      const endKey = K.addDays(e.mon, 6);
+      let note = '';
+      if (editable && e.settled && ch && !e.rest && K.judgeWeek(ch, records, e.mon, 0, rules, since, opts).ok !== e.ok) {
+        note = '（記録が変わっています）';
+      }
+      const what = e.rest
+        ? '体調不良でお休み'
+        : e.ok ? `達成（${e.n}週連続・${e.done}/${e.goal}枚）` : `届かず（${e.done}/${e.goal}枚）`;
+      return {
+        key: `${e.mon} 0`,
+        el: h('div', { class: 'yrow' }, [
+          h('span', { text: `${md(e.mon)}〜${md(endKey)}` }),
+          h('span', { class: 'ywhat', text: what + (e.settled ? '' : '（未確定）') + note }),
+          h('strong', { class: e.yen ? 'plus' : '', text: e.yen ? `+${yen(e.yen)}` : '0円' }),
+        ]),
+      };
+    });
+    for (const x of (st.pay || []).filter((y) => y.person === kidId)) {
+      let delBtn = null;
+      if (editable) {
+        delBtn = h('button', { type: 'button', class: 'btn btn-sm btn-danger', text: '消す' });
+        delBtn.addEventListener('click', () => {
+          if (!delBtn.dataset.sure) {
+            delBtn.dataset.sure = '1';
+            delBtn.textContent = '本当に消す';
+            setTimeout(() => { delete delBtn.dataset.sure; delBtn.textContent = '消す'; }, 4000);
+            return;
+          }
+          pushAllow({ op: 'unpay', id: x.id });
+          toast('支払いの記録を消しました');
+          if (onMutate) onMutate();
+          renderMain();
+        });
+      }
+      rows.push({
+        key: `${x.date} 1 ${x.at || ''}`,
+        el: h('div', { class: 'yrow' }, [
+          h('span', { text: md(x.date) }),
+          h('span', { class: 'ywhat', text: '渡した' }),
+          h('strong', { class: 'minus', text: `−${yen(x.yen)}` }),
+          delBtn,
+        ]),
+      });
+    }
+    rows.sort((a, b) => (a.key < b.key ? 1 : -1));
+    return rows.length ? rows.map((r) => r.el) : [h('p', { class: 'muted', text: 'まだありません' })];
+  }
+
+  function openAllowanceModal() {
+    const panel = $('modal-panel');
+    panel.textContent = '';
+    const pass = (C.allowance && C.allowance.parentPass) || '123';
+    const maxSteps = (C.allowance && C.allowance.maxSteps) || 12;
+
+    const passIn = h('input', { type: 'password', inputmode: 'numeric', placeholder: 'パスワード', style: { flex: '1', 'min-width': '140px' } });
+    const passInfo = h('p', { class: 'muted', style: { color: 'var(--bad)', margin: '6px 0 0' } });
+
+    const renderAdminBody = () => {
+      panel.textContent = '';
+      const st = allowState();
+      const draft = JSON.parse(JSON.stringify(allowRules(st)));
+      draft.kidYen = draft.kidYen || {};
+      const opts = allowOpts();
+      const since = K.sinceKey(settings, records, today());
+
+      const body = h('div', { class: 'stack' });
+      const draw = () => {
+        body.textContent = '';
+        const curSt = allowState();
+        const curRules = allowRules(curSt);
+
+        // 1. Per-child payout cards
+        const kidsWrap = h('div', { class: 'stack' });
+        const eligible = settings.children.filter((c) => (curRules.kids || []).includes(c.id));
+        if (!eligible.length) {
+          kidsWrap.append(h('p', { class: 'muted', text: '下の「ルール」で、お小遣い対象の子どもを選んでください。' }));
+        } else {
+          for (const ch of eligible) {
+            const s = K.allowSummary(ch, records, curSt, curRules, since, today(), opts);
+            const amtIn = h('input', {
+              type: 'number', min: '1', max: '100000', step: '1', inputmode: 'numeric',
+              placeholder: String(Math.max(0, s.left)),
+              'aria-label': `${ch.name}に渡す金額`,
+              style: { width: '120px' },
+            });
+            const payBtn = h('button', {
+              type: 'button', class: 'btn btn-ok btn-sm', text: '渡した',
+              onclick: () => {
+                const v = Math.round(Number(amtIn.value || Math.max(0, s.left)));
+                if (!(v > 0 && v <= 100000)) { toast('金額を入れてください'); return; }
+                pushAllow({
+                  op: 'pay',
+                  pay: { id: `pay_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, date: today(), person: ch.id, yen: v, at: new Date().toISOString() },
+                });
+                toast(`${ch.name}に ${yen(v)} 渡しました`);
+                draw();
+                renderMain();
+              },
+            });
+            kidsWrap.append(h('div', { class: 'akid', style: { '--c': colorVar(ch) } }, [
+              h('div', { class: 'atop' }, [
+                h('strong', { text: ch.name }),
+                h('span', { class: 'abal' }, ['残金 ', h('b', { text: yen(s.left) })]),
+              ]),
+              h('div', { class: 'muted', text: `これまでの合計 ${yen(s.earned)}・渡し済み ${yen(s.paid)}・今 ${s.n}週連続` }),
+              h('div', { class: 'row', style: { 'margin-top': '8px' } }, [amtIn, h('span', { text: '円' }), payBtn]),
+              h('p', { class: 'muted', style: { margin: '4px 0 6px', 'font-size': '12px' }, text: '金額を空のまま「渡した」を押すと、残金を全部渡したことになります。' }),
+              h('details', {}, [
+                h('summary', { style: { cursor: 'pointer', 'font-size': '13px', 'font-weight': '700' }, text: 'これまでの週と支払い' }),
+                h('div', { class: 'ylist' }, allowHistRows(ch.id, curSt, true, draw)),
+              ]),
+            ]));
+          }
+        }
+        body.append(h('div', { class: 'stack' }, [h('h3', { style: { margin: 0 }, text: 'お小遣いを渡す' }), kidsWrap]));
+
+        // 2. Rules editor
+        const whoRow = h('div', { class: 'row' }, settings.children.map((ch) => {
+          const on = draft.kids.includes(ch.id);
+          return h('button', {
+            type: 'button',
+            class: `btn btn-sm${on ? ' btn-primary' : ''}`,
+            text: ch.name,
+            onclick: () => {
+              draft.kids = on ? draft.kids.filter((k) => k !== ch.id) : settings.children.map((q) => q.id).filter((k) => k === ch.id || draft.kids.includes(k));
+              draw();
+            },
+          });
+        }));
+
+        const startIn = h('input', {
+          type: 'date',
+          value: draft.start,
+          onchange: (e) => { if (K.isDate(e.target.value)) { draft.start = K.mondayOf(e.target.value); draw(); } },
+        });
+
+        const yenRows = h('div', {}, draft.yen.map((v, i) => {
+          const last = i === draft.yen.length - 1;
+          return h('label', { class: 'yenrow' }, [
+            h('span', { class: 'yl', text: last ? `${i + 1}週目から（ずっと）` : `${i + 1}週目` }),
+            h('input', {
+              type: 'number', min: '0', max: '100000', step: '10', inputmode: 'numeric', value: String(v),
+              oninput: (e) => { draft.yen[i] = Math.max(0, Math.round(Number(e.target.value) || 0)); },
+            }),
+            h('span', { text: '円' }),
+          ]);
+        }));
+
+        // Optional per-child yen overrides
+        const kidYenSection = h('details', { style: { 'margin-top': '8px' } }, [
+          h('summary', { style: { cursor: 'pointer', 'font-size': '13px', 'font-weight': '700' }, text: '子ども別に金額を変える（任意）' }),
+          h('div', { class: 'stack', style: { 'margin-top': '8px' } }, settings.children.map((ch) => {
+            const hasCustom = Array.isArray(draft.kidYen[ch.id]) && draft.kidYen[ch.id].length > 0;
+            const tbl = hasCustom ? draft.kidYen[ch.id] : draft.yen;
+            return h('div', { style: { padding: '8px', background: 'var(--surface-soft)', 'border-radius': '10px' } }, [
+              h('label', { class: 'row', style: { 'font-size': '13px', 'font-weight': '700', cursor: 'pointer' } }, [
+                h('input', {
+                  type: 'checkbox',
+                  checked: hasCustom,
+                  onchange: (e) => {
+                    if (e.target.checked) draft.kidYen[ch.id] = draft.yen.slice();
+                    else delete draft.kidYen[ch.id];
+                    draw();
+                  },
+                }),
+                h('span', { text: `${ch.name} だけ別の金額にする（未設定なら共通金額）` }),
+              ]),
+              hasCustom ? h('div', { style: { 'margin-top': '8px' } }, [
+                ...tbl.map((v, i) => h('label', { class: 'yenrow' }, [
+                  h('span', { class: 'yl', text: i === tbl.length - 1 ? `${i + 1}週目から（ずっと）` : `${i + 1}週目` }),
+                  h('input', {
+                    type: 'number', min: '0', max: '100000', step: '10', inputmode: 'numeric', value: String(v),
+                    oninput: (e) => { tbl[i] = Math.max(0, Math.round(Number(e.target.value) || 0)); },
+                  }),
+                  h('span', { text: '円' }),
+                ])),
+                h('div', { class: 'row' }, [
+                  h('button', { type: 'button', class: 'btn btn-sm', disabled: tbl.length >= maxSteps, text: '＋ 週を足す', onclick: () => { tbl.push(tbl[tbl.length - 1] || 0); draw(); } }),
+                  h('button', { type: 'button', class: 'btn btn-sm', disabled: tbl.length <= 1, text: '− 週を減らす', onclick: () => { tbl.pop(); draw(); } }),
+                ]),
+              ]) : null,
+            ]);
+          })),
+        ]);
+
+        const pianoSickCheck = h('label', { class: 'row', style: { 'font-size': '13px', cursor: 'pointer', 'margin-top': '8px' } }, [
+          h('input', {
+            type: 'checkbox',
+            checked: draft.usePianoSick !== false,
+            onchange: (e) => { draft.usePianoSick = e.target.checked; },
+          }),
+          h('span', { text: 'ピアノ練習記録の体調不良日（お休み）を自動で反映する' }),
+        ]);
+
+        // Drill's own sick days toggle (past 14 days for currently selected child)
+        const curChild = child();
+        const sickDays = [];
+        for (let i = 0; i < 14; i++) sickDays.push(K.addDays(today(), -i));
+        const sickChips = h('div', { class: 'sick-grid' }, sickDays.map((dk) => {
+          const drillOn = Array.isArray((settings.sick || {})[dk]) && settings.sick[dk].includes(curChild.id);
+          const pianoOn = draft.usePianoSick !== false && K.isSickOn(curChild, dk, { drillSick: {}, pianoSick, usePianoSick: true });
+          return h('button', {
+            type: 'button',
+            class: 'sick-chip',
+            'aria-pressed': String(drillOn || pianoOn),
+            text: fmtMdW(dk) + (pianoOn && !drillOn ? ' (ピアノ)' : ''),
+            onclick: async () => {
+              settings.sick = settings.sick || {};
+              const arr = (settings.sick[dk] || []).slice();
+              const idx = arr.indexOf(curChild.id);
+              if (idx >= 0) arr.splice(idx, 1); else arr.push(curChild.id);
+              if (arr.length) settings.sick[dk] = arr; else delete settings.sick[dk];
+              settings.updatedAt = Date.now();
+              persistLocal();
+              if (sync) { try { await sync.pushSettings(settings); } catch (e) { /* keep local */ } }
+              rejudgeFrom(dk);
+              draw();
+              renderMain();
+            },
+          });
+        }));
+
+        const ruleInfo = h('p', { class: 'muted', style: { margin: '6px 0 0' } });
+        const recalcBtn = h('button', { type: 'button', class: 'btn btn-sm', text: '最初から計算し直す' });
+        recalcBtn.addEventListener('click', () => {
+          if (!recalcBtn.dataset.sure) {
+            recalcBtn.dataset.sure = '1';
+            recalcBtn.textContent = '本当に計算し直す';
+            setTimeout(() => { delete recalcBtn.dataset.sure; recalcBtn.textContent = '最初から計算し直す'; }, 5000);
+            return;
+          }
+          delete recalcBtn.dataset.sure;
+          recalcBtn.textContent = '最初から計算し直す';
+          pushAllow({ op: 'recalc', weeks: K.recalcWeeks(settings, records, allowState(), today(), null, allowOpts()) });
+          ruleInfo.textContent = '今の記録とルールで、最初の週から計算し直しました。';
+          draw();
+          renderMain();
+        });
+
+        body.append(h('div', { class: 'card', style: { margin: 0, background: 'var(--bg)' } }, [
+          h('h3', { style: { 'margin-top': 0 }, text: 'お小遣いルール（子どもごとの目標枚数は「設定」タブ）' }),
+          h('div', { class: 'field', style: { 'margin-bottom': '10px' } }, [h('label', { text: '対象の子ども' }), whoRow]),
+          h('div', { class: 'field', style: { 'margin-bottom': '10px' } }, [
+            h('label', { text: `開始週（${fmtMdW(draft.start)} の週から数えます）` }),
+            startIn,
+          ]),
+          h('div', { class: 'field', style: { 'margin-bottom': '6px' } }, [h('label', { text: '連続達成の金額（共通）' }), yenRows]),
+          h('div', { class: 'row' }, [
+            h('button', { type: 'button', class: 'btn btn-sm', disabled: draft.yen.length >= maxSteps, text: '＋ 週を足す', onclick: () => { draft.yen.push(draft.yen[draft.yen.length - 1] || 0); draw(); } }),
+            h('button', { type: 'button', class: 'btn btn-sm', disabled: draft.yen.length <= 1, text: '− 週を減らす', onclick: () => { draft.yen.pop(); draw(); } }),
+          ]),
+          kidYenSection,
+          pianoSickCheck,
+          h('div', { style: { 'margin-top': '10px' } }, [
+            h('div', { class: 'muted', style: { 'font-weight': '700' }, text: `体調不良のお休み日（${curChild.name}・タップで切替）` }),
+            sickChips,
+          ]),
+          h('div', { class: 'row', style: { 'margin-top': '12px' } }, [
+            h('button', {
+              type: 'button', class: 'btn btn-primary btn-sm', text: 'ルールを保存',
+              onclick: () => {
+                const before = allowRules();
+                const nextRules = {
+                  kids: draft.kids.slice(),
+                  start: draft.start,
+                  yen: draft.yen.slice(),
+                  kidYen: JSON.parse(JSON.stringify(draft.kidYen || {})),
+                  usePianoSick: draft.usePianoSick !== false,
+                  updatedAt: Date.now(),
+                };
+                pushAllow({ op: 'rules', rules: nextRules });
+                if (nextRules.start !== before.start) {
+                  pushAllow({ op: 'recalc', weeks: K.recalcWeeks(settings, records, allowState(), today(), null, allowOpts()) });
+                  ruleInfo.textContent = 'ルールを保存して、最初の週から計算し直しました。';
+                } else {
+                  ruleInfo.textContent = 'ルールを保存しました（金額はこれから決まる週から使われます）。';
+                }
+                toast('お小遣いルールを保存しました');
+                draw();
+                renderMain();
+              },
+            }),
+            recalcBtn,
+          ]),
+          ruleInfo,
+        ]));
+      };
+
+      panel.append(
+        h('div', { class: 'row-between', style: { 'margin-bottom': '10px' } }, [
+          h('strong', { text: 'お小遣い管理（大人の人）' }),
+          h('button', { type: 'button', class: 'btn btn-sm', text: '閉じる', onclick: closeModal }),
+        ]),
+        body,
+      );
+      draw();
+    };
+
+    const form = h('form', {
+      onsubmit: (e) => {
+        e.preventDefault();
+        if (passIn.value.trim() !== pass) { passInfo.textContent = 'パスワードが違います'; return; }
+        renderAdminBody();
+      },
+    }, [
+      h('div', { class: 'row-between', style: { 'margin-bottom': '10px' } }, [
+        h('strong', { text: '大人の人（お小遣い・ルール）' }),
+        h('button', { type: 'button', class: 'btn btn-sm', text: '閉じる', onclick: closeModal }),
+      ]),
+      h('p', { class: 'muted', text: 'パスワードを入れて開いてください（ピアノ練習記録と同じです）。' }),
+      h('div', { class: 'row' }, [passIn, h('button', { type: 'submit', class: 'btn btn-primary btn-sm', text: '開く' })]),
+      passInfo,
+    ]);
+
+    panel.append(form);
+    $('modal').hidden = false;
+    setTimeout(() => passIn.focus(), 50);
   }
 
   // ---------- Line Chart (Canvas, zero external CDN) ----------
@@ -1298,6 +1811,45 @@
           }))
           : h('p', { class: 'muted', text: 'まだ印刷履歴がありません。「プリント作成」タブでプリントを作成・印刷してください。' }),
       ]));
+
+      // Quick-log card (2-A: print-free subject recording)
+      const qChild = child();
+      if (!K.isDate(quickOpts.date)) quickOpts.date = today();
+      const qDateIn = h('input', {
+        type: 'date',
+        value: quickOpts.date,
+        max: today(),
+        onchange: (e) => { if (K.isDate(e.target.value)) quickOpts.date = e.target.value; },
+      });
+      const qSubjSel = h('select', {
+        onchange: (e) => { quickOpts.subject = e.target.value; },
+      }, C.subjects.map((s) => h('option', { value: s.id, text: s.name, selected: s.id === quickOpts.subject })));
+      const qSheetsSel = h('select', {
+        onchange: (e) => { quickOpts.sheets = Number(e.target.value) || 1; },
+      }, [1, 2, 3, 4, 5, 6, 8, 10].map((n) => h('option', { value: String(n), text: `${n}枚`, selected: n === Number(quickOpts.sheets) })));
+      const qScoreIn = h('input', {
+        type: 'number', min: '0', max: '100', inputmode: 'numeric', placeholder: '任意（例: 100）', value: quickOpts.score,
+        oninput: (e) => { quickOpts.score = e.target.value; },
+      });
+      const qCommentIn = h('input', {
+        type: 'text', placeholder: 'メモ（例：市販ドリル p.12 など・任意）', value: quickOpts.comment,
+        oninput: (e) => { quickOpts.comment = e.target.value; },
+      });
+
+      root.append(h('section', { class: 'card' }, [
+        h('h2', { text: `かんたん記録（印刷なし・${qChild.name}）` }),
+        h('p', { class: 'muted', text: '市販ドリルや印刷していない学習を科目つきで記録します。習慣きろく（Routine）とお小遣いにも自動反映されます。' }),
+        h('div', { class: 'form-grid' }, [
+          h('div', { class: 'field' }, [h('label', { text: '学習日' }), qDateIn]),
+          h('div', { class: 'field' }, [h('label', { text: '科目' }), qSubjSel]),
+          h('div', { class: 'field' }, [h('label', { text: '枚数' }), qSheetsSel]),
+          h('div', { class: 'field' }, [h('label', { text: '点数（任意）' }), qScoreIn]),
+          h('div', { class: 'field', style: { 'grid-column': '1 / -1' } }, [h('label', { text: 'ひとこと・内容（任意）' }), qCommentIn]),
+        ]),
+        h('div', { class: 'row' }, [
+          h('button', { type: 'button', class: 'btn btn-ok', text: 'かんたん記録を保存する', onclick: saveQuickRecord }),
+        ]),
+      ]));
       return;
     }
 
@@ -1490,20 +2042,76 @@
       .filter((r) => r && !r.deleted && r.childId === ch.id)
       .sort((a, b) => `${b.date} ${b.savedAt || ''}`.localeCompare(`${a.date} ${a.savedAt || ''}`));
 
-    const totalSheets = childRecs.length;
-    const avgScore = totalSheets ? Math.round(childRecs.reduce((s, r) => s + (Number(r.score) || 0), 0) / totalSheets) : 0;
-    const perfectCount = childRecs.filter((r) => Number(r.score) === 100).length;
+    const totalSheets = childRecs.reduce((s, r) => s + K.sheetsOf(r), 0);
+    const scoredRecs = childRecs.filter((r) => r.score !== null && r.score !== undefined && r.score !== '');
+    const avgScore = scoredRecs.length ? Math.round(scoredRecs.reduce((s, r) => s + (Number(r.score) || 0), 0) / scoredRecs.length) : 0;
+    const perfectCount = scoredRecs.filter((r) => Number(r.score) === 100).length;
 
-    // Study streak (days with at least 1 graded print)
-    const doneDays = new Set(childRecs.map((r) => r.date));
-    let streakDays = 0;
-    let curD = today();
-    if (!doneDays.has(curD)) curD = K.addDays(curD, -1);
-    while (doneDays.has(curD)) { streakDays++; curD = K.addDays(curD, -1); }
+    const aSt = allowState();
+    const aRules = allowRules(aSt);
+    const aOpts = allowOpts();
+    const since = K.sinceKey(settings, records, today());
+    const streakDays = K.studyStreak(records, ch, today(), Object.assign({}, aOpts, { usePianoSick: aRules.usePianoSick !== false }));
 
     const gradeProblems = K.filterProblems(allProblems(), { subject: 'kanji', grade: ch.grade });
     const prog = childProgress(ch.id);
     const stats = K.progressStats(gradeProblems, prog, today());
+
+    // Weekly progress & allowance panel (mirrors piano-log v3.5)
+    const curMon = K.mondayOf(today());
+    const startMon = K.mondayOf(aRules.start);
+    const curWeek = K.weekOf(ch, records, curMon, today(), since, Object.assign({}, aOpts, { usePianoSick: aRules.usePianoSick !== false }));
+    const weekStrip = h('div', { class: 'week-strip' }, curWeek.days.map((day) => {
+      const cls = ['wday', day.off ? 'off' : '', day.date === today() ? 'today' : '', day.sick ? 'sick' : (day.done >= day.goal && day.done > 0 ? 'done' : '')].filter(Boolean).join(' ');
+      const subLbl = day.sick ? 'お休み' : day.subjects.map((s) => K.subjectShort(s, C)).join('・');
+      return h('div', { class: cls }, [
+        h('div', { class: 'wday-lbl', text: `${WEEK_JA[K.fromKey(day.date).getDay()]}` }),
+        h('div', { class: 'wday-val', text: day.sick ? '休' : `${day.done}/${day.goal}` }),
+        h('div', { class: 'wday-sub', text: subLbl }),
+      ]);
+    }));
+
+    const eligibleKids = settings.children.filter((c) => (aRules.kids || []).includes(c.id));
+    const allowCards = eligibleKids.map((kid) => {
+      const s = K.allowSummary(kid, records, aSt, aRules, since, today(), aOpts);
+      const w = s.currentWeek;
+      const fullW = K.weekOf(kid, records, curMon, K.addDays(curMon, 7), since, Object.assign({}, aOpts, { usePianoSick: aRules.usePianoSick !== false }));
+      let line = '';
+      if (curMon < startMon) line = `${md(startMon)}（月）の週から始まります`;
+      else if (K.weekRest(fullW)) line = '今週は体調不良でお休み（連続はそのまま）';
+      else if (K.weekDone(w)) line = `今週の目標達成！ 来週の月曜に +${yen(s.nextYen)}`;
+      else if (w.goalAll > 0) line = `今週の目標まで あと${Math.max(0, w.goalAll - w.done)}枚（${w.done}/${w.goalAll}枚）・達成で +${yen(s.nextYen)}`;
+      else line = `今週ドリルをすると +${yen(s.nextYen)}`;
+      return h('div', { class: 'akid', style: { '--c': colorVar(kid) } }, [
+        h('div', { class: 'atop' }, [
+          h('strong', { text: `${kid.name}（平日${kid.goalW}枚/休日${kid.goalH}枚）` }),
+          h('span', { class: 'abal' }, ['残金 ', h('b', { text: yen(s.left) })]),
+        ]),
+        s.n >= 1 ? h('div', { class: 'astreak', text: `今 ${s.n}週連続達成中！` }) : null,
+        h('div', { class: 'anext', text: line }),
+        h('div', { class: 'muted', text: `これまでの合計 ${yen(s.earned)}・渡し済み ${yen(s.paid)}` }),
+      ]);
+    });
+
+    root.append(h('section', { class: 'card' }, [
+      h('div', { class: 'row-between' }, [
+        h('h2', { style: { margin: 0 }, text: `今週のがんばり＆お小遣い（${md(curMon)}〜${md(K.addDays(curMon, 6))}）` }),
+        h('button', { type: 'button', class: 'btn btn-sm', text: '大人の人（管理・ルール）', onclick: openAllowanceModal }),
+      ]),
+      weekStrip,
+      eligibleKids.length
+        ? h('div', { class: 'allow-list' }, allowCards)
+        : h('p', { class: 'muted', text: 'お小遣い対象の子どもが未設定です。「大人の人」から設定できます。' }),
+      eligibleKids.length ? h('details', { style: { 'margin-top': '10px' } }, [
+        h('summary', { style: { cursor: 'pointer', 'font-size': '13px', 'font-weight': '700' }, text: 'これまでの週と支払い' }),
+        h('div', { class: 'stack', style: { 'margin-top': '8px' } }, eligibleKids.map((kid) =>
+          h('div', {}, [
+            h('strong', { style: { 'font-size': '13px' }, text: kid.name }),
+            h('div', { class: 'ylist' }, allowHistRows(kid.id, aSt, false)),
+          ]),
+        )),
+      ]) : null,
+    ]));
 
     const chartCanvas = h('canvas', { class: 'chart-canvas' });
 
@@ -1511,8 +2119,8 @@
       h('section', { class: 'card' }, [
         h('h2', { text: `${ch.name} のがんばり記録（小${ch.grade}）` }),
         h('div', { class: 'stat-grid' }, [
-          h('div', { class: 'stat-box' }, [h('div', { class: 'stat-val', text: `${totalSheets}枚` }), h('div', { class: 'stat-lbl', text: 'これまで解いたプリント' })]),
-          h('div', { class: 'stat-box' }, [h('div', { class: 'stat-val', text: totalSheets ? `${avgScore}点` : '—' }), h('div', { class: 'stat-lbl', text: '平均点' })]),
+          h('div', { class: 'stat-box' }, [h('div', { class: 'stat-val', text: `${totalSheets}枚` }), h('div', { class: 'stat-lbl', text: 'これまで解いた枚数' })]),
+          h('div', { class: 'stat-box' }, [h('div', { class: 'stat-val', text: scoredRecs.length ? `${avgScore}点` : '—' }), h('div', { class: 'stat-lbl', text: '平均点' })]),
           h('div', { class: 'stat-box' }, [h('div', { class: 'stat-val', text: `${perfectCount}回` }), h('div', { class: 'stat-lbl', text: '100点まんてん' })]),
           h('div', { class: 'stat-box' }, [h('div', { class: 'stat-val', text: `${streakDays}日` }), h('div', { class: 'stat-lbl', text: '連続学習' })]),
         ]),
@@ -1556,6 +2164,10 @@
       h('h2', { text: 'がんばりアルバム' }),
       childRecs.length
         ? h('div', { class: 'album-grid' }, childRecs.map((rec) => {
+          const subj = K.subjectName(rec.subject, C);
+          const sheets = K.sheetsOf(rec);
+          const hasScore = rec.score !== null && rec.score !== undefined && rec.score !== '';
+          const pillText = hasScore ? `${rec.score}点` : `${sheets}枚`;
           const thumb = h('div', { class: 'album-thumb' });
           if (rec.imagePath) {
             const cached = imageCache.get(rec.imagePath);
@@ -1566,13 +2178,13 @@
               ensureImageLoaded(rec.imagePath, (url) => {
                 thumb.textContent = '';
                 thumb.append(h('img', { src: url, alt: `${rec.date}のプリント` }));
-                thumb.append(h('span', { class: 'album-score-pill', text: `${rec.score}点` }));
+                thumb.append(h('span', { class: 'album-score-pill', text: pillText }));
               });
             }
           } else {
-            thumb.append(h('div', { class: 'album-medal', text: rec.score === 100 ? '◎' : '〇' }));
+            thumb.append(h('div', { class: 'album-medal', text: Number(rec.score) === 100 ? '◎' : (rec.mode === 'quick' ? subj.slice(0, 1) : '〇') }));
           }
-          thumb.append(h('span', { class: 'album-score-pill', text: `${rec.score}点` }));
+          thumb.append(h('span', { class: 'album-score-pill', text: pillText }));
 
           return h('button', {
             type: 'button',
@@ -1581,7 +2193,7 @@
           }, [
             thumb,
             h('div', { class: 'album-meta' }, [
-              h('div', { class: 'album-date', text: `${rec.date}（${rec.correct}/${rec.total}問）` }),
+              h('div', { class: 'album-date', text: rec.mode === 'quick' ? `${rec.date}・${subj} ${sheets}枚` : `${rec.date}・${subj}（${rec.correct}/${rec.total}問）` }),
               rec.comment ? h('div', { class: 'album-comment', text: rec.comment }) : null,
             ]),
           ]);
@@ -1649,11 +2261,14 @@
 
     // 2. Children editor
     const childRows = h('div', { class: 'stack' });
+    const goalOpts = [0, 1, 2, 3, 4, 5, 6, 8, 10];
     settings.children.forEach((c, idx) => {
-      const nameIn = h('input', { type: 'text', value: c.name, style: { width: '130px' } });
+      const nameIn = h('input', { type: 'text', value: c.name, style: { width: '120px' } });
       const gradeIn = h('select', {}, [1, 2, 3, 4, 5, 6].map((g) => h('option', { value: String(g), text: `小${g}`, selected: g === Number(c.grade) })));
       const colorIn = h('select', {}, [0, 1, 2, 3, 4].map((ci) => h('option', { value: String(ci), text: `色${ci + 1}`, selected: ci === Number(c.color) })));
-      const routineIn = h('input', { type: 'text', value: c.routineId || c.id, placeholder: 'Routine ID (例: p2)', style: { width: '110px' } });
+      const routineIn = h('input', { type: 'text', value: c.routineId || c.id, placeholder: 'Routine ID (例: p2)', style: { width: '100px' } });
+      const goalWIn = h('select', { 'aria-label': `${c.name}の平日目標枚数` }, goalOpts.map((n) => h('option', { value: String(n), text: `平日 ${n}枚`, selected: n === Number(c.goalW) })));
+      const goalHIn = h('select', { 'aria-label': `${c.name}の休日目標枚数` }, goalOpts.map((n) => h('option', { value: String(n), text: `休日 ${n}枚`, selected: n === Number(c.goalH) })));
 
       childRows.append(h('div', { class: 'row', style: { padding: '8px', background: 'var(--surface-soft)', 'border-radius': '10px' } }, [
         h('span', { class: 'badge badge-primary', text: c.id }),
@@ -1661,6 +2276,8 @@
         gradeIn,
         colorIn,
         routineIn,
+        goalWIn,
+        goalHIn,
         h('button', {
           type: 'button', class: 'btn btn-sm btn-primary', text: '保存',
           onclick: async () => {
@@ -1668,6 +2285,8 @@
             c.grade = Number(gradeIn.value) || 1;
             c.color = Number(colorIn.value) || 0;
             c.routineId = routineIn.value.trim() || c.id;
+            c.goalW = Number(goalWIn.value);
+            c.goalH = Number(goalHIn.value);
             settings.updatedAt = Date.now();
             persistLocal();
             if (sync) {
@@ -1696,7 +2315,8 @@
       onclick: () => {
         if (settings.children.length >= C.maxChildren) return;
         const n = settings.children.length + 1;
-        settings.children.push({ id: `p${n + 1}`, name: `子ども${n}`, grade: 1, color: n % C.colors, routineId: `p${n + 1}` });
+        const defG = C.defaultChildGoals || { w: 1, h: 1 };
+        settings.children.push({ id: `p${n + 1}`, name: `子ども${n}`, grade: 1, color: n % C.colors, routineId: `p${n + 1}`, goalW: defG.w, goalH: defG.h });
         settings.updatedAt = Date.now();
         persistLocal();
         renderAll();

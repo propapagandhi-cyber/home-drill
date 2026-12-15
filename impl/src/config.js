@@ -10,13 +10,24 @@
     dataRepoName: 'Routine-data',
     // Default children used before connecting to Routine-data (no real family names in public repo)
     defaultChildren: [
-      { id: 'p2', name: '長男', grade: 3, color: 1, routineId: 'p2' },
-      { id: 'p3', name: '次男', grade: 1, color: 2, routineId: 'p3' },
+      { id: 'p2', name: '長男', grade: 3, color: 1, routineId: 'p2', goalW: 1, goalH: 1 },
+      { id: 'p3', name: '次男', grade: 1, color: 2, routineId: 'p3', goalW: 1, goalH: 1 },
     ],
+    defaultChildGoals: { w: 1, h: 1 },
     subjects: [
-      { id: 'kanji', name: '漢字' },
-      { id: 'math', name: '算数' },
+      { id: 'kanji', name: '漢字', short: '漢' },
+      { id: 'math', name: '算数', short: '算' },
+      { id: 'japanese', name: '国語', short: '国' },
+      { id: 'science', name: '理科', short: '理' },
+      { id: 'social', name: '社会', short: '社' },
+      { id: 'english', name: '英語', short: '英' },
     ],
+    allowance: {
+      defaultYen: [100, 200, 300, 400, 500],
+      maxSteps: 12,
+      parentPass: '123',
+      usePianoSick: true,
+    },
     grades: [1, 3],
     modes: [
       { id: 'test', name: 'かきとりテスト' },

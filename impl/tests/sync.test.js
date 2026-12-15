@@ -57,13 +57,37 @@ describe('DrillSync & GHStore integration with Routine-data (R-12, R-13)', () =>
     assert.deepEqual(Buffer.from(b64Out, 'base64'), rawBytes);
   });
 
-  it('keeps Routine kindOf() lean: reads drill settings & records, ignores prints/progress/images', () => {
+  it('keeps Routine kindOf() lean: reads drill settings, records & allowances, ignores prints/progress/images', () => {
     const L = GHStore.Layout;
     assert.deepEqual(L.kindOf('drill/settings.json'), { kind: 'drillSettings' });
     assert.deepEqual(L.kindOf('drill/records-2026.json'), { kind: 'drillYear', year: 2026 });
+    assert.deepEqual(L.kindOf('drill/allowance.json'), { kind: 'drillAllowance' });
+    assert.deepEqual(L.kindOf('piano/allowance.json'), { kind: 'pianoAllowance' });
     assert.equal(L.kindOf('drill/prints-2026.json'), null);
     assert.equal(L.kindOf('drill/progress-p2.json'), null);
     assert.equal(L.kindOf('drill/images/2026/r_1.jpg'), null);
     assert.equal(L.kindOf('drill/custom-problems.json'), null);
+  });
+
+  it('syncs drill/allowance.json operations and pulls piano sick settings', async () => {
+    const gh = createFakeGitHub();
+    gh.put('piano/settings.json', GHStore.Layout.formatJson({ people: [{ id: 'p2', name: '長男' }], sick: { '2026-12-14': ['p2'] }, updatedAt: 10 }));
+    const s1 = DrillSync.create(GHStore.create(gh.conn, { fetchImpl: gh.fetch }), {});
+    const s2 = DrillSync.create(GHStore.create(gh.conn, { fetchImpl: gh.fetch }), {});
+
+    await s1.pushAllowOps([
+      { op: 'rules', rules: { kids: ['p2'], start: '2026-12-07', yen: [100, 200], updatedAt: 1 } },
+      { op: 'settle', weeks: { '2026-12-07': { p2: { ok: true, done: 7, goal: 7, n: 1, yen: 100 } } } },
+    ]);
+    await s2.pushAllowOps([
+      { op: 'pay', pay: { id: 'pay1', date: '2026-12-15', person: 'p2', yen: 100, at: '2026-12-15T00:00:00Z' } },
+    ]);
+
+    const pulled = await s1.pull();
+    const allowFile = pulled.files.find((f) => f.kind === 'drillAllowance');
+    const pianoFile = pulled.files.find((f) => f.kind === 'pianoSettings');
+    assert.equal(allowFile.allowance.weeks['2026-12-07'].p2.yen, 100);
+    assert.equal(allowFile.allowance.pay.length, 1);
+    assert.deepEqual(pianoFile.pianoSettings.sick, { '2026-12-14': ['p2'] });
   });
 });
