@@ -371,3 +371,69 @@ describe('v1.9 batch printing pending-print avoidance', () => {
     assert.ok(filled.some((p) => p.id === 'k1-012'));
   });
 });
+
+describe('v1.10 sequential print numbering per child and subject', () => {
+  it('starts from 1 on empty history, continues from legacy unnumbered count (3 -> 4 -> 5), and separates children and subjects', () => {
+    // Empty history -> 1
+    assert.equal(K.nextPrintNumber([], 'p2', 'kanji'), 1);
+    assert.equal(K.nextPrintNumber([], 'p2', 'math'), 1);
+
+    // 3 legacy unnumbered kanji prints for p2 and p3 -> next is 4 for both, while math starts at 1
+    const legacy = [
+      { id: 'p_1', code: 'AAA1', date: '2026-12-15', childId: 'p2', subject: 'kanji', createdAt: '2026-12-15T08:00:00Z' },
+      { id: 'p_2', code: 'AAA2', date: '2026-12-15', childId: 'p2', subject: 'kanji', createdAt: '2026-12-15T19:00:00Z' },
+      { id: 'p_3', code: 'AAA3', date: '2026-12-15', childId: 'p2', subject: 'kanji', createdAt: '2026-12-15T19:05:00Z' },
+      { id: 'p_4', code: 'BBB1', date: '2026-12-15', childId: 'p3', subject: 'kanji', createdAt: '2026-12-15T08:10:00Z' },
+      { id: 'p_5', code: 'BBB2', date: '2026-12-15', childId: 'p3', subject: 'kanji', createdAt: '2026-12-15T19:10:00Z' },
+      { id: 'p_6', code: 'BBB3', date: '2026-12-15', childId: 'p3', subject: 'kanji', createdAt: '2026-12-15T19:15:00Z' },
+      { id: 'p_del', code: 'DDD1', date: '2026-12-15', childId: 'p2', subject: 'kanji', deleted: true, createdAt: '2026-12-15T19:20:00Z' },
+    ];
+    assert.equal(K.nextPrintNumber(legacy, 'p2', 'kanji'), 4);
+    assert.equal(K.nextPrintNumber(legacy, 'p3', 'kanji'), 4);
+    assert.equal(K.nextPrintNumber(legacy, 'p2', 'math'), 1);
+    assert.equal(K.nextPrintNumber(legacy, 'p3', 'math'), 1);
+
+    // After printing No.4 for p2 kanji, p2 kanji advances to 5 while p3 kanji stays 4 and math stays 1
+    const withNo4 = legacy.concat([
+      { id: 'p_7', code: 'AAA4', printNo: 4, date: '2026-12-16', childId: 'p2', subject: 'kanji', createdAt: '2026-12-16T08:00:00Z' },
+    ]);
+    assert.equal(K.nextPrintNumber(withNo4, 'p2', 'kanji'), 5);
+    assert.equal(K.nextPrintNumber(withNo4, 'p3', 'kanji'), 4);
+    assert.equal(K.nextPrintNumber(withNo4, 'p2', 'math'), 1);
+
+    // Manual override (e.g. jumping to No.10, or resetting when legacy had extra prints) continues from the numbered sheet
+    const withManual = legacy.concat([
+      { id: 'p_8', code: 'AAA5', printNo: 10, date: '2026-12-16', childId: 'p2', subject: 'kanji', createdAt: '2026-12-16T09:00:00Z' },
+    ]);
+    assert.equal(K.nextPrintNumber(withManual, 'p2', 'kanji'), 11);
+
+    // Clock skew / out-of-order timestamps on legacy unnumbered prints must NEVER cause numbering to jump
+    const withSkewedLegacy = [
+      { id: 'p_1', code: 'AAA1', date: '2026-12-15', childId: 'p2', subject: 'kanji', createdAt: '2026-12-15T19:00:00Z' },
+      { id: 'p_2', code: 'AAA2', date: '2026-12-15', childId: 'p2', subject: 'kanji', createdAt: '2026-12-15T19:05:00Z' },
+      { id: 'p_3', code: 'AAA3', date: '2026-12-15', childId: 'p2', subject: 'kanji', createdAt: '2026-12-15T19:10:00Z' },
+      { id: 'p_4', code: 'AAA4', printNo: 4, date: '2026-12-15', childId: 'p2', subject: 'kanji', createdAt: '2026-12-15T11:25:00Z' },
+    ];
+    assert.equal(K.nextPrintNumber(withSkewedLegacy, 'p2', 'kanji'), 5);
+
+    // Formatting helper
+    assert.equal(K.formatPrintNo(4, C), 'No.4');
+    assert.equal(K.formatPrintNo(0, C), '');
+    assert.equal(K.formatPrintNo(null, C), '');
+  });
+
+  it('encodes and parses optional printNo in HD1 QR payload while remaining compatible with 6-part legacy payloads', () => {
+    const numbered = {
+      code: 'A7K3', childId: 'p2', subject: 'kanji', grade: 3, mode: 'test',
+      problemIds: ['k3-001', 'k3-002'], printNo: 4,
+    };
+    const encoded = K.encodePrintPayload(numbered);
+    assert.equal(encoded, 'HD1:A7K3|p2|kanji|3|test|k3-001,k3-002|4');
+    assert.deepEqual(K.parsePrintPayload(encoded), numbered);
+
+    // Legacy 6-part QR payload still parses without printNo
+    const legacyDecoded = K.parsePrintPayload('HD1:A7K3|p2|kanji|3|test|k3-001,k3-002');
+    assert.equal(legacyDecoded.printNo, undefined);
+    assert.equal(legacyDecoded.code, 'A7K3');
+  });
+});

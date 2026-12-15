@@ -28,8 +28,34 @@
   const subjectName = (id, cfg) => { const s = subjectInfo(id, cfg); return s ? s.name : (id || 'ドリル'); };
   const subjectShort = (id, cfg) => { const s = subjectInfo(id, cfg); return s ? (s.short || s.name.slice(0, 1)) : String(id || '').slice(0, 1); };
 
-  // ---------- print code & QR payload ----------
+  // ---------- print code, sequential print number & QR payload ----------
   const QR_PREFIX = 'HD1:';
+
+  /** Computes the next sequential print number for a given (childId, subject).
+   *  Legacy prints without `printNo` count toward the sequence so previously printed sheets
+   *  (e.g. 3 unnumbered kanji sheets -> next is 4) carry over seamlessly, while each new
+   *  subject (e.g. math) starts independently from 1.
+   */
+  function nextPrintNumber(prints, childId, subject) {
+    const subj = subject || 'kanji';
+    const matching = (prints || []).filter((p) =>
+      p && !p.deleted && p.childId === childId && (p.subject || 'kanji') === subj
+    );
+    if (!matching.length) return 1;
+    let maxNo = 0;
+    for (const p of matching) {
+      const n = Number(p.printNo);
+      if (Number.isInteger(n) && n > maxNo) maxNo = n;
+    }
+    return (maxNo > 0 ? maxNo : matching.length) + 1;
+  }
+
+  function formatPrintNo(no, cfg) {
+    const n = Number(no);
+    if (!Number.isInteger(n) || n <= 0) return '';
+    const prefix = (cfg && cfg.printNumberPrefix) || DefaultConfig.printNumberPrefix || 'No.';
+    return `${prefix}${n}`;
+  }
 
   function generatePrintCode(existingCodes, rng, cfg) {
     const c = cfg || DefaultConfig;
@@ -54,6 +80,8 @@
       String(sheet.mode || 'test').trim(),
       (sheet.problemIds || []).join(','),
     ];
+    const pno = Number(sheet.printNo);
+    if (Number.isInteger(pno) && pno > 0) parts.push(String(pno));
     return QR_PREFIX + parts.join('|');
   }
 
@@ -62,10 +90,10 @@
     if (!s.startsWith(QR_PREFIX)) return null;
     const parts = s.slice(QR_PREFIX.length).split('|');
     if (parts.length < 6) return null;
-    const [code, childId, subject, gradeStr, mode, idsStr] = parts;
+    const [code, childId, subject, gradeStr, mode, idsStr, printNoStr] = parts;
     const problemIds = idsStr.split(',').map((x) => x.trim()).filter(Boolean);
     if (!code || !childId || !problemIds.length) return null;
-    return {
+    const out = {
       code: code.toUpperCase(),
       childId,
       subject: subject || 'kanji',
@@ -73,6 +101,9 @@
       mode: mode === 'trace' ? 'trace' : 'test',
       problemIds,
     };
+    const pno = Number(printNoStr);
+    if (Number.isInteger(pno) && pno > 0) out.printNo = pno;
+    return out;
   }
 
   // ---------- problem catalog helpers ----------
@@ -697,7 +728,7 @@
 
   return {
     pad2, dkey, fromKey, addDays, isDate, isOff, sheetsOf, subjectName, subjectShort,
-    QR_PREFIX, generatePrintCode, encodePrintPayload, parsePrintPayload,
+    QR_PREFIX, nextPrintNumber, formatPrintNo, generatePrintCode, encodePrintPayload, parsePrintPayload,
     mergeProblemCatalog, filterProblems, listUnits, parsePrompt,
     pendingPrintProblemIds, selectProblems, selectProblemsWithMeta, tierForWrongCount, computeScore, applyGrading, rebuildProgress, findGradeMismatch, findActivePrintRecords, progressStats, scoreSeries,
     mondayOf, mondayFrom, sinceKey, isSickOn, goalOn, sheetsOn, weekOf, weekDone, weekRest,

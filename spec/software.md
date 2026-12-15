@@ -49,6 +49,7 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
 | `defaultShowNameOnPrint` | `true` | プリントの「なまえを印字する」既定値（取り違え防止のため既定 ON） |
 | `pendingPrintDays` | `7` | 自動出題で重複回避の対象とする未採点プリントの日数（直近 7 日間） |
 | `printCodeLength` | `4` | 短いプリント ID の文字数（紛らわしい文字 `0/O/1/I/L` を除外） |
+| `printNumberPrefix` | `No.` | プリント連番の表示接頭辞（子どもごと・教科ごとに 1 から自動採番） |
 
 ---
 
@@ -88,12 +89,13 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
 "schema": 1,
 "year": 2026,
 "records": [
-{"id":"r_20261212_A7K3","date":"2026-12-12","childId":"p2","subject":"kanji","grade":3,"mode":"test","printId":"p_20261212_A7K3","printCode":"A7K3","score":90,"correct":9,"total":10,"results":{"k3-001":true,"k3-002":false},"imagePath":"drill/images/2026/r_20261212_A7K3.jpg","comment":"よくできました！","savedAt":"2026-12-12T08:30:00.000Z"}
+{"id":"r_20261212_A7K3","date":"2026-12-12","childId":"p2","subject":"kanji","grade":3,"mode":"test","printId":"p_20261212_A7K3","printCode":"A7K3","printNo":4,"score":90,"correct":9,"total":10,"results":{"k3-001":true,"k3-002":false},"imagePath":"drill/images/2026/r_20261212_A7K3.jpg","comment":"よくできました！","savedAt":"2026-12-12T08:30:00.000Z"}
 ]
 }
 ```
 
 - `imagePath` は写真なしで採点した場合 `""`。
+- `printNo`（任意・正の整数）はプリント採点時の連番（子ども×教科ごと）。番号導入前の旧プリントやかんたん記録では省略される。
 - かんたん記録（印刷なし）は `mode: "quick"`, `sheets: <1以上の整数>`, `score: null`（または任意点数）, `printId: ""`, `printCode: ""`, `results: {}` とする。枚数集計は `sheets || 1` を使う。
 - 削除は論理削除（`deleted: true` ＋ `savedAt` 更新）またはマージ時の `savedAt` 後勝ち。
 
@@ -122,10 +124,12 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
 "schema": 1,
 "year": 2026,
 "prints": [
-{"id":"p_20261212_A7K3","code":"A7K3","date":"2026-12-12","childId":"p2","subject":"kanji","grade":3,"mode":"test","unit":"","problemIds":["k3-001","k3-002"],"gradedRecordId":"","createdAt":"2026-12-12T08:00:00.000Z"}
+{"id":"p_20261212_A7K3","code":"A7K3","printNo":4,"date":"2026-12-12","childId":"p2","subject":"kanji","grade":3,"mode":"test","unit":"","problemIds":["k3-001","k3-002"],"gradedRecordId":"","createdAt":"2026-12-12T08:00:00.000Z"}
 ]
 }
 ```
+
+- `printNo`（任意・正の整数）は子ども×教科ごとの通し番号。未採番の旧プリントも件数として引き継ぎ、次の印刷から連番が継続する。
 
 ### 4. `drill/progress-<childId>.json`
 
@@ -216,14 +220,20 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
 
 - **satisfies**: R-4, R-5, R-7, R-25
 - **QR ペイロード形式**:
-  - `HD1:<code >|<childId>|<subject>|<grade>|<mode>|<problemIdsカンマ区切り>`
-  - 例: `HD1:A7K3|p2|kanji|3|test|k3-001,k3-002,...`
+  - `HD1:<code>|<childId>|<subject>|<grade>|<mode>|<problemIdsカンマ区切り>[|<printNo>]`
+  - 例: `HD1:A7K3|p2|kanji|3|test|k3-001,k3-002,...|4`（7 番目の `printNo` は任意。6 項目のみの旧 QR コードとも完全互換）
   - `qr.js` が純 JS で Version 1〜10（誤り訂正レベル M）の QR マトリクスと SVG を生成し、印刷時に 28mm × 28mm 以上で配置する。
   - QR 下部に短い英数字 4 桁のプリント ID（`ID: A7K3`）を併記し、QR 読込失敗時も手入力または最近の印刷履歴から 1 タップで復元できる。
+- **プリント番号の自動採番（`core.js`: `nextPrintNumber`, `formatPrintNo`）**:
+  - **子どもごと・教科ごと**に 1 から独立採番する（漢字・算数など教科が増えたら新教科は `No.1` から開始）。
+  - 番号機能導入前に印刷済みの `printNo` なし履歴は、該当 `(childId, subject)` の件数として引き継ぐ（例：漢字が 3 枚印刷済みなら、次は自動で **`No.4`** から採番）。
+  - すでに `printNo` 付きプリントがある場合は「最大の `printNo` ＋ 1」とし、端末間の時刻ズレや手動調整があっても番号が飛んだり重複したりしない。
+  - 印刷前のプレビュー再生成だけでは番号を消費せず、「A4 印刷する」押下時に確定・保存する。プリント作成画面の「プリント番号」欄で必要に応じた手動変更もできる。
+  - A4 プリントの上部タイトル横（`No.4` 枠バッジ）および下部フッター（`No.4　プリントID: A7K3`）に表示し、さらに「最近の印刷プリント」「採点画面」「がんばりアルバム・詳細モーダル」にも引き継いで表示する。
 - **A4 縦書き印刷（`@media print`）**:
   - `@page { size: A4 portrait; margin: 10mm; }`
   - 画面のナビ・設定ボタン等を非表示にし、プリントシート本体のみを A4 縦 1 枚に収める。
-  - 上部ヘッダー：タイトル・日付欄・名前欄（既定で対象子どもの名前を印字）・点数欄・QRコード＋ID。フッターにも対象子ども名とプリント ID を表示し、紙面での取り違えを防ぐ。
+  - 上部ヘッダー：タイトル・**プリント番号（`No.4`）**・日付欄・名前欄（既定で対象子どもの名前を印字）・点数欄・QRコード＋ID。フッターにも対象子ども名・プリント番号・プリント ID を表示し、紙面での取り違えと順番の迷いを防ぐ。
   - **学年不一致の予防バナー**：選択中の子どもの学年とフォームで選んだ学年が異なる場合、プリント作成画面に注意バナーを表示し、該当学年の子どもが設定にいれば「○○に切り替える」1 タップボタンを出す（意図的な復習印刷は妨げない）。
   - 問題エリア（かきとりテスト・10 問標準）：`writing-mode: vertical-rl` の **1 段 × 10 列**（右から左へ `(1)`〜`(10)`）。各問の解答欄は、文字数や送り仮名の長さがヒントにならないよう、全問共通の**仕切りなし縦長 1 枠**（幅 `14.5mm` × 高さ `46mm`、縦の中心点線ガイドのみ）とする。11 問以上時は 2 段に自動切替。
   - 下部「まちがえた字を 5 回れんしゅうしよう！」エリア（かきとりテスト）：**60 マス自由グリッド（12 列 × 5 行・十字リーダー入り、右端に薄い 1〜5 の行番号つき）**を配置する。
@@ -232,9 +242,10 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
     - ライブカメラ（`getUserMedia` + `playsinline`/`muted`、`facingMode: { ideal: 'environment' }`）：`BarcodeDetector` 対応端末（Pixel 10 Chrome 等）はネイティブ検出、非対応端末（**iPad Safari** 等）は同梱の `vendor/jsQR.js` でオフスクリーン Canvas から連続スキャンする（外部 CDN 不要・オフライン動作）。
     - 補助経路としてモーダル内に「写真から QR を読み取る」ボタン（ネイティブカメラ撮影／写真選択 → 全域およびプリント右上クロップで `jsQR` 解析）、4 桁プリント ID 手入力、最近の印刷履歴 1 タップ選択を備える。
 - **Acceptance**:
-  1. `encodePrintPayload` → `parsePrintPayload` の往復で `code`, `childId`, `subject`, `grade`, `mode`, `problemIds` が完全一致する
-  2. `qr.js` が 5〜20 問のペイロードに対して生成した QR マトリクスを、同梱 `jsQR` で実際にデコードして元のペイロードと完全一致する
-  3. 印刷ボタン押下時にプリント履歴（`prints`）へ自動記録される
+  1. `encodePrintPayload` → `parsePrintPayload` の往復で `code`, `childId`, `subject`, `grade`, `mode`, `problemIds`（および設定時は `printNo`）が完全一致し、`printNo` なしの旧 6 項目形式とも互換を保つ
+  2. `qr.js` が 5〜20 問のペイロード（`printNo` 付き含む）に対して生成した QR マトリクスを、同梱 `jsQR` で実際にデコードして元のペイロードと完全一致する
+  3. 印刷ボタン押下時にプリント履歴（`prints`）へ `printNo` 付きで自動記録される
+  4. `nextPrintNumber()` は、未採番の既存プリントが 3 枚ある子ども×漢字では `4` を返し、印刷後は `5` に進み、別の子や新教科（算数など）は独立して `1`（またはその子・その教科の続き）から採番する
 
 ### 5. カメラ撮影・採点＆満点花丸合成＆圧縮保存（`app.js`, `sync.js`）
 

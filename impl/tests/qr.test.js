@@ -34,6 +34,7 @@ describe('Pure-JS QR code generator & vendored jsQR round-trip (R-4, R-7, R-25)'
       grade: n === 5 ? 1 : 3,
       mode: n === 5 ? 'trace' : 'test',
       problemIds: Array.from({ length: n }, (_, i) => `k3-${String(i + 1).padStart(3, '0')}`),
+      printNo: n === 5 ? 4 : (n === 10 ? 12 : 125),
     }));
 
     for (const payload of payloads) {
