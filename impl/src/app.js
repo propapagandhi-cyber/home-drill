@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.6（2026-12-15）';
+  const VERSION = '1.7（2026-12-15）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -2294,6 +2294,7 @@
             c.routineId = routineIn.value.trim() || c.id;
             c.goalW = Number(goalWIn.value);
             c.goalH = Number(goalHIn.value);
+            if (!settings.since) settings.since = today();
             settings.updatedAt = Date.now();
             persistLocal();
             if (sync) {
