@@ -135,14 +135,39 @@
     return tiers[w] || tiers[0];
   }
 
-  /** Selects up to `count` problems using adaptive spaced-repetition with a review cap while unseen items remain.
-   *  Returns `{ problems, breakdown: { weakReview, checkReview, unseen, extra } }`.
-   */
-  function selectProblemsWithMeta(problems, progressMap, count, today, rng, cfg) {
+  /** Collects problem IDs from recent ungraded prints for a child so batch-printed sheets don't duplicate questions. */
+  function pendingPrintProblemIds(prints, records, childId, today, cfg, filter) {
+    const c = cfg || DefaultConfig;
+    const days = Math.max(0, Number(c.pendingPrintDays !== undefined ? c.pendingPrintDays : 7));
+    const cutoff = isDate(today) ? addDays(today, -days) : '';
+    const gradedPrintIds = new Set();
+    const gradedCodes = new Set();
+    for (const r of records || []) {
+      if (!r || r.deleted || r.mode === 'quick') continue;
+      if (r.printId) gradedPrintIds.add(r.printId);
+      if (r.printCode) gradedCodes.add(String(r.printCode).toUpperCase());
+    }
+    const f = filter || {};
+    const problemIds = new Set();
+    let printCount = 0;
+    for (const p of prints || []) {
+      if (!p || p.childId !== childId) continue;
+      if (f.subject && p.subject !== f.subject) continue;
+      if (f.grade && Number(p.grade) !== Number(f.grade)) continue;
+      if (p.gradedRecordId) continue;
+      if (p.id && gradedPrintIds.has(p.id)) continue;
+      if (p.code && gradedCodes.has(String(p.code).toUpperCase())) continue;
+      if (cutoff && isDate(p.date) && p.date < cutoff) continue;
+      printCount++;
+      for (const pid of p.problemIds || []) problemIds.add(pid);
+    }
+    return { problemIds, printCount };
+  }
+
+  function selectFromPool(problems, progressMap, targetCount, today, rng, cfg) {
     const c = cfg || DefaultConfig;
     const sched = c.reviewSchedule || DefaultConfig.reviewSchedule;
     const maxReviewRatio = sched.maxReviewRatio !== undefined ? sched.maxReviewRatio : 0.6;
-    const targetCount = Math.max(1, Number(count) || 10);
     const items = (progressMap && progressMap.items) ? progressMap.items : (progressMap || {});
 
     const dueWeak = [];
@@ -214,8 +239,39 @@
     return { problems: picked, breakdown };
   }
 
-  function selectProblems(problems, progressMap, count, today, rng, cfg) {
-    return selectProblemsWithMeta(problems, progressMap, count, today, rng, cfg).problems;
+  /** Selects up to `count` problems using adaptive spaced-repetition with a review cap while unseen items remain.
+   *  Optional `opts.excludeIds` deprioritizes problem IDs (e.g. from ungraded printed sheets) unless needed to reach `count`.
+   *  Returns `{ problems, breakdown: { weakReview, checkReview, unseen, extra } }`.
+   */
+  function selectProblemsWithMeta(problems, progressMap, count, today, rng, cfg, opts) {
+    const targetCount = Math.max(1, Number(count) || 10);
+    const rawEx = opts && opts.excludeIds;
+    const excludeSet = rawEx ? (rawEx instanceof Set ? rawEx : new Set(rawEx)) : null;
+    if (!excludeSet || !excludeSet.size) {
+      return selectFromPool(problems, progressMap, targetCount, today, rng, cfg);
+    }
+    const preferred = [];
+    const deferred = [];
+    for (const p of problems || []) {
+      if (excludeSet.has(p.id)) deferred.push(p);
+      else preferred.push(p);
+    }
+    const primary = selectFromPool(preferred, progressMap, targetCount, today, rng, cfg);
+    if (primary.problems.length >= targetCount || !deferred.length) return primary;
+    const fallback = selectFromPool(deferred, progressMap, targetCount - primary.problems.length, today, rng, cfg);
+    return {
+      problems: primary.problems.concat(fallback.problems),
+      breakdown: {
+        weakReview: primary.breakdown.weakReview + fallback.breakdown.weakReview,
+        checkReview: primary.breakdown.checkReview + fallback.breakdown.checkReview,
+        unseen: primary.breakdown.unseen + fallback.breakdown.unseen,
+        extra: primary.breakdown.extra + fallback.breakdown.extra,
+      },
+    };
+  }
+
+  function selectProblems(problems, progressMap, count, today, rng, cfg, opts) {
+    return selectProblemsWithMeta(problems, progressMap, count, today, rng, cfg, opts).problems;
   }
 
   // ---------- grading & progress update ----------
@@ -643,7 +699,7 @@
     pad2, dkey, fromKey, addDays, isDate, isOff, sheetsOf, subjectName, subjectShort,
     QR_PREFIX, generatePrintCode, encodePrintPayload, parsePrintPayload,
     mergeProblemCatalog, filterProblems, listUnits, parsePrompt,
-    selectProblems, selectProblemsWithMeta, tierForWrongCount, computeScore, applyGrading, rebuildProgress, findGradeMismatch, findActivePrintRecords, progressStats, scoreSeries,
+    pendingPrintProblemIds, selectProblems, selectProblemsWithMeta, tierForWrongCount, computeScore, applyGrading, rebuildProgress, findGradeMismatch, findActivePrintRecords, progressStats, scoreSeries,
     mondayOf, mondayFrom, sinceKey, isSickOn, goalOn, sheetsOn, weekOf, weekDone, weekRest,
     defaultAllowRules, yenTableFor, yenFor, applyAllowOps, judgeWeek, allowWeeks, allowSummary, buildSettleOp, recalcWeeks, studyStreak,
     normalizeChild, normalizeSettings, mergeById, mergeProgressItems, validateCustomProblem,

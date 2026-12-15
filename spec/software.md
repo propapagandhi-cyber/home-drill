@@ -47,6 +47,7 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
 | `imageMaxLongEdge` | `1280` | 採点済み JPEG の長辺最大ピクセル |
 | `imageJpegQuality` | `0.72` | 採点済み JPEG の圧縮品質（目安 100〜150KB） |
 | `defaultShowNameOnPrint` | `true` | プリントの「なまえを印字する」既定値（取り違え防止のため既定 ON） |
+| `pendingPrintDays` | `7` | 自動出題で重複回避の対象とする未採点プリントの日数（直近 7 日間） |
 | `printCodeLength` | `4` | 短いプリント ID の文字数（紛らわしい文字 `0/O/1/I/L` を除外） |
 
 ---
@@ -157,20 +158,22 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
 
 ## 振る舞い（behaviors）
 
-### 1. 適応型自動出題（`core.js`: `selectProblems` / `selectProblemsWithMeta`）
+### 1. 適応型自動出題（`core.js`: `selectProblems` / `selectProblemsWithMeta` / `pendingPrintProblemIds`）
 
 - **satisfies**: R-2, R-3
-- **入力**: 対象問題リスト（教科・学年・単元で絞り込み済み）、子どもの進捗マップ、問題数 `count`、今日の日付 `today`、乱数関数 `rng`、`config`
+- **入力**: 対象問題リスト（教科・学年・単元で絞り込み済み）、子どもの進捗マップ、問題数 `count`、今日の日付 `today`、乱数関数 `rng`、`config`、任意オプション `{ excludeIds }`
 - **優先順位と復習上限**:
-  1. 復習候補プール：`status === 'review'` かつ `nextReviewDate <= today`（`wrongCount` が多い順 → `nextReviewDate` が古い順）＋ `status === 'mastered'` かつ `nextReviewDate <= today`（古い順）。
-  2. 未出題（`unseen`）が残っている間、復習候補から採る上限は `Math.floor(count * config.maxReviewRatio)`（10問時は最大6問）とし、残りを未出題（単元順）から補充する。
-  3. それでも `count` に満たない場合、余った復習候補 → 将来の `review`（期限が近い順）→ 残りの `mastered`（ランダム）で補充する。
-  4. `selectProblemsWithMeta()` は出題配列に加えて内訳 `{ weakReview, checkReview, unseen, extra }` を返す。
+  1. **未採点プリントの自動重複回避（まとめ印刷対応）**：直近 `config.pendingPrintDays` 日以内（既定 7 日）の該当子どもの未採点プリント（`gradedRecordId` 未設定かつ有効な採点記録が存在しないもの）に含まれる問題 ID を `pendingPrintProblemIds()` で抽出し、`excludeIds` として後回しにする。未採点以外の問題だけで `count` 問に満たない場合のみ、後回しにした問題から不足分を補充する。
+  2. 復習候補プール：`status === 'review'` かつ `nextReviewDate <= today`（`wrongCount` が多い順 → `nextReviewDate` が古い順）＋ `status === 'mastered'` かつ `nextReviewDate <= today`（古い順）。
+  3. 未出題（`unseen`）が残っている間、復習候補から採る上限は `Math.floor(count * config.maxReviewRatio)`（10問時は最大6問）とし、残りを未出題（単元順）から補充する。
+  4. それでも `count` に満たない場合、余った復習候補 → 将来の `review`（期限が近い順）→ 残りの `mastered`（ランダム）で補充する。
+  5. `selectProblemsWithMeta()` は出題配列に加えて内訳 `{ weakReview, checkReview, unseen, extra }` を返す。
 - **Acceptance**:
   1. 期限到来の `review` 問題が `wrongCount` の多い順に優先される
   2. 未出題が十分あるとき、10 問中の復習枠は最大 6 問に抑えられ、最低 4 問は新規（未出題）が入る
   3. 復習待ちが 0 問のとき、未出題から 10 問すべて新規で選ばれる
   4. すべて出題済みで期限到来が足りない場合、`mastered` 問題から重複なく補充される
+  5. 未採点の印刷プリントが 1 枚ある状態で次の 10 問を自動出題すると、1 枚目の 10 問を避けて次の 10 問が重複なく選ばれ、残り問題数が不足する場合のみ後回し枠から補充される
 
 ### 2. 適応型復習スケジュール更新（`core.js`: `applyGrading`）
 

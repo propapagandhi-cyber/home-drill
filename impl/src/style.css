@@ -1088,6 +1088,21 @@ input:focus, select:focus, textarea:focus {
   font-weight: 600;
   margin-bottom: 12px;
 }
+.info-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  border: 1.5px solid #bcd4f0;
+  background: var(--primary-soft);
+  color: #214a7a;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
 .dup-box {
   padding: 10px 12px;
   border-radius: 12px;

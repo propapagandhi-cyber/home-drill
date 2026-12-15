@@ -55,6 +55,8 @@
     imageJpegQuality: 0.72,
     // Print child name on A4 sheet by default to prevent mix-ups between siblings
     defaultShowNameOnPrint: true,
+    // Lookback window (days) for ungraded prints whose problems are automatically avoided on next sheet
+    pendingPrintDays: 7,
     // Short print ID (unambiguous uppercase alphanumeric)
     printCodeAlphabet: '23456789ABCDEFGHJKLMNPQRSTUVWXYZ',
     printCodeLength: 4,
