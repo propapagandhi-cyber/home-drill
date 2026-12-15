@@ -53,8 +53,8 @@
     // Graded photo compression settings (target ~100-150 KB JPEG)
     imageMaxLongEdge: 1280,
     imageJpegQuality: 0.72,
-    // Stamp radii on 1280px reference canvas
-    stampSizes: { sm: 22, md: 36, lg: 52 },
+    // Print child name on A4 sheet by default to prevent mix-ups between siblings
+    defaultShowNameOnPrint: true,
     // Short print ID (unambiguous uppercase alphanumeric)
     printCodeAlphabet: '23456789ABCDEFGHJKLMNPQRSTUVWXYZ',
     printCodeLength: 4,

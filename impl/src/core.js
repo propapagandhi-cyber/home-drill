@@ -275,6 +275,57 @@
     return { items: nextItems };
   }
 
+  /** Rebuilds a child's spaced-repetition progress deterministically from all active records.
+   *  Any previously tracked problem ID that no longer has an active record is reset to `unseen`
+   *  with the current `nowIso` so other devices' cached localStorage merges cleanly.
+   */
+  function rebuildProgress(records, childId, existingProgress, nowIso, cfg) {
+    const stamp = nowIso || new Date().toISOString();
+    const active = (records || [])
+      .filter((r) => r && !r.deleted && r.childId === childId && r.results && Object.keys(r.results).length > 0)
+      .slice()
+      .sort((a, b) => {
+        const ka = `${a.date || ''} ${a.savedAt || ''} ${a.id || ''}`;
+        const kb = `${b.date || ''} ${b.savedAt || ''} ${b.id || ''}`;
+        return ka < kb ? -1 : ka > kb ? 1 : 0;
+      });
+
+    let state = { items: {} };
+    for (const r of active) {
+      state = applyGrading(state, r.results, r.date, stamp, cfg);
+    }
+    const items = state.items;
+    const prevItems = (existingProgress && existingProgress.items) ? existingProgress.items : (existingProgress || {});
+    for (const pid of Object.keys(prevItems)) {
+      if (!items[pid]) {
+        items[pid] = { status: 'unseen', streak: 0, wrongCount: 0, lastDate: '', nextReviewDate: '', updatedAt: stamp };
+      }
+    }
+    return { items };
+  }
+
+  /** Detects whether a selected grade mismatches the active child, and suggests a matching sibling if present. */
+  function findGradeMismatch(children, currentChild, selectedGrade) {
+    if (!currentChild || !selectedGrade) return null;
+    const g = Number(selectedGrade);
+    if (!g || Number(currentChild.grade) === g) return null;
+    const suggested = (children || []).find((c) => c.id !== currentChild.id && Number(c.grade) === g) || null;
+    return { currentChild, selectedGrade: g, suggested };
+  }
+
+  /** Returns active (non-deleted) graded records matching the given printCode or printId. */
+  function findActivePrintRecords(records, printCode, printId) {
+    const code = String(printCode || '').trim().toUpperCase();
+    const pid = String(printId || '').trim();
+    if (!code && !pid) return [];
+    return (records || []).filter((r) => {
+      if (!r || r.deleted || r.mode === 'quick') return false;
+      if (pid && r.printId && r.printId === pid) return true;
+      if (code && r.printCode && String(r.printCode).toUpperCase() === code) return true;
+      return false;
+    });
+  }
+
   // ---------- stats & summaries ----------
   function progressStats(problems, progressObj, today) {
     const items = (progressObj && progressObj.items) ? progressObj.items : (progressObj || {});
@@ -592,7 +643,7 @@
     pad2, dkey, fromKey, addDays, isDate, isOff, sheetsOf, subjectName, subjectShort,
     QR_PREFIX, generatePrintCode, encodePrintPayload, parsePrintPayload,
     mergeProblemCatalog, filterProblems, listUnits, parsePrompt,
-    selectProblems, selectProblemsWithMeta, tierForWrongCount, computeScore, applyGrading, progressStats, scoreSeries,
+    selectProblems, selectProblemsWithMeta, tierForWrongCount, computeScore, applyGrading, rebuildProgress, findGradeMismatch, findActivePrintRecords, progressStats, scoreSeries,
     mondayOf, mondayFrom, sinceKey, isSickOn, goalOn, sheetsOn, weekOf, weekDone, weekRest,
     defaultAllowRules, yenTableFor, yenFor, applyAllowOps, judgeWeek, allowWeeks, allowSummary, buildSettleOp, recalcWeeks, studyStreak,
     normalizeChild, normalizeSettings, mergeById, mergeProgressItems, validateCustomProblem,

@@ -1,10 +1,10 @@
 'use strict';
-/* UI of HomeDrill (おうちドリル): A4 vertical kanji print, camera + red-stamp/hanamaru Canvas grading,
- * progress album & line graph, settings, and Routine-data synchronization.
+/* UI of HomeDrill (おうちドリル): A4 vertical kanji print, photo & 100-pt hanamaru grading,
+ * kid-friendly answer & stroke-order viewer, progress album & line graph, settings, and Routine-data sync.
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.7（2026-12-15）';
+  const VERSION = '1.8（2026-12-15）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -96,15 +96,15 @@
     unit: '',
     count: C.defaultQuestionCount,
     mode: 'test',
-    showName: false,
+    showName: C.defaultShowNameOnPrint !== false,
   };
   let currentSheet = null; // { id, code, date, childId, subject, grade, mode, unit, problemIds, problems, payload }
 
   // Grading session state
   let gradeSession = null;
   // { printId, code, date, childId, subject, grade, mode, problems, results: { [id]: bool }, comment,
-  //   photoImg: HTMLImageElement|null, photoRotation: 0|90|180|270, stamps: [{ type, x, y, size }],
-  //   stampTool: 'circle'|'check'|'cross', stampSize: 'sm'|'md'|'lg', previewFinal: bool, zoomed: bool, saving: bool }
+  //   photoImg: HTMLImageElement|null, photoRotation: 0|90|180|270, showScoreOverlay: bool,
+  //   dupMode: 'replace'|'add', zoomed: bool, saving: bool }
 
   // Album state
   let albumShowKanjiMap = false;
@@ -402,97 +402,48 @@
     window.print();
   }
 
-  // ---------- hand-drawn red stamps & hanamaru on Canvas ----------
-  function drawRedCircle(ctx, x, y, r) {
-    ctx.save();
-    ctx.strokeStyle = 'rgba(224, 43, 43, 0.90)';
-    ctx.lineWidth = Math.max(4, r * 0.14);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    // Hand-drawn slightly organic red circle (1.08 full turns)
-    const steps = 36;
-    ctx.beginPath();
-    for (let i = 0; i <= steps; i++) {
-      const t = (i / steps) * Math.PI * 2.12 - Math.PI * 0.35;
-      const wobble = 1 + 0.045 * Math.sin(t * 3 + x) + 0.03 * Math.cos(t * 2 + y);
-      const px = x + Math.cos(t) * r * wobble;
-      const py = y + Math.sin(t) * r * (wobble * 0.96);
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawRedCheck(ctx, x, y, r) {
-    ctx.save();
-    ctx.strokeStyle = 'rgba(224, 43, 43, 0.92)';
-    ctx.lineWidth = Math.max(4, r * 0.16);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x - r * 0.72, y - r * 0.05);
-    ctx.lineTo(x - r * 0.12, y + r * 0.62);
-    ctx.lineTo(x + r * 0.88, y - r * 0.68);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawRedCross(ctx, x, y, r) {
-    ctx.save();
-    ctx.strokeStyle = 'rgba(224, 43, 43, 0.90)';
-    ctx.lineWidth = Math.max(4, r * 0.14);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x - r * 0.65, y - r * 0.65);
-    ctx.lineTo(x + r * 0.65, y + r * 0.65);
-    ctx.moveTo(x + r * 0.65, y - r * 0.65);
-    ctx.lineTo(x - r * 0.65, y + r * 0.65);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawScoreAndHanamaru(ctx, w, h, score) {
+  // ---------- Score overlay & 100-pt Hanamaru on Canvas ----------
+  function drawScoreOverlay(ctx, w, h, score) {
     const unit = Math.min(w, h);
     const cx = w - unit * 0.19;
     const cy = unit * 0.18;
     const R = unit * 0.105;
-    const isPerfect = score === 100;
+    const isPerfect = Number(score) === 100;
 
     ctx.save();
-    // Soft translucent backing so red ink pops on any paper lighting
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-    ctx.beginPath();
-    ctx.arc(cx, cy, R * (isPerfect ? 1.55 : 1.32), 0, Math.PI * 2);
-    ctx.fill();
-
     ctx.strokeStyle = 'rgba(224, 38, 38, 0.92)';
     ctx.fillStyle = 'rgba(224, 38, 38, 0.95)';
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
 
-    // Outer petals (hanamaru)
-    const petals = isPerfect ? 8 : 6;
-    ctx.lineWidth = Math.max(4, R * 0.075);
-    ctx.beginPath();
-    for (let i = 0; i < petals; i++) {
-      const a0 = (i / petals) * Math.PI * 2;
-      const aMid = ((i + 0.5) / petals) * Math.PI * 2;
-      const a1 = ((i + 1) / petals) * Math.PI * 2;
-      const x0 = cx + Math.cos(a0) * R * 0.95;
-      const y0 = cy + Math.sin(a0) * R * 0.95;
-      const cpX = cx + Math.cos(aMid) * R * (isPerfect ? 1.58 : 1.44);
-      const cpY = cy + Math.sin(aMid) * R * (isPerfect ? 1.58 : 1.44);
-      const x1 = cx + Math.cos(a1) * R * 0.95;
-      const y1 = cy + Math.sin(a1) * R * 0.95;
-      if (i === 0) ctx.moveTo(x0, y0);
-      ctx.quadraticCurveTo(cpX, cpY, x1, y1);
-    }
-    ctx.closePath();
-    ctx.stroke();
-
-    // Deluxe double ring + sparkles for 100 points!
     if (isPerfect) {
+      // Deluxe double-petal hanamaru ONLY for 100 points!
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * 1.55, 0, Math.PI * 2);
+      ctx.fill();
+
+      const petals = 8;
+      ctx.lineWidth = Math.max(4, R * 0.075);
+      ctx.beginPath();
+      for (let i = 0; i < petals; i++) {
+        const a0 = (i / petals) * Math.PI * 2;
+        const aMid = ((i + 0.5) / petals) * Math.PI * 2;
+        const a1 = ((i + 1) / petals) * Math.PI * 2;
+        const x0 = cx + Math.cos(a0) * R * 0.95;
+        const y0 = cy + Math.sin(a0) * R * 0.95;
+        const cpX = cx + Math.cos(aMid) * R * 1.58;
+        const cpY = cy + Math.sin(aMid) * R * 1.58;
+        const x1 = cx + Math.cos(a1) * R * 0.95;
+        const y1 = cy + Math.sin(a1) * R * 0.95;
+        if (i === 0) ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo(cpX, cpY, x1, y1);
+      }
+      ctx.closePath();
+      ctx.stroke();
+
       ctx.lineWidth = Math.max(3, R * 0.05);
       ctx.beginPath();
       for (let i = 0; i < petals; i++) {
@@ -510,37 +461,53 @@
       }
       ctx.closePath();
       ctx.stroke();
-    }
 
-    // Inner spiral circle
-    ctx.lineWidth = Math.max(4, R * 0.08);
-    ctx.beginPath();
-    for (let i = 0; i <= 40; i++) {
-      const t = (i / 40) * Math.PI * 2.25;
-      const rad = R * (0.94 - (i / 40) * 0.12);
-      const px = cx + Math.cos(t) * rad;
-      const py = cy + Math.sin(t) * rad;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.stroke();
+      // Inner spiral circle
+      ctx.lineWidth = Math.max(4, R * 0.08);
+      ctx.beginPath();
+      for (let i = 0; i <= 40; i++) {
+        const t = (i / 40) * Math.PI * 2.25;
+        const rad = R * (0.94 - (i / 40) * 0.12);
+        const px = cx + Math.cos(t) * rad;
+        const py = cy + Math.sin(t) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
 
-    // Score number inside hanamaru
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `800 ${Math.round(R * 0.62)}px "Hiragino Maru Gothic ProN", "Yu Gothic UI", sans-serif`;
-    ctx.fillText(`${score}点`, cx, isPerfect ? cy - R * 0.08 : cy + R * 0.02);
-    if (isPerfect) {
+      ctx.fillStyle = 'rgba(224, 38, 38, 0.95)';
+      ctx.font = `800 ${Math.round(R * 0.62)}px "Hiragino Maru Gothic ProN", "Yu Gothic UI", sans-serif`;
+      ctx.fillText('100点', cx, cy - R * 0.08);
       ctx.font = `700 ${Math.round(R * 0.27)}px "Hiragino Maru Gothic ProN", "Yu Gothic UI", sans-serif`;
       ctx.fillText('まんてん！', cx, cy + R * 0.42);
+    } else {
+      // Clean red-pen score mark (no hanamaru for < 100)
+      const bw = R * 2.15;
+      const bh = R * 1.25;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(cx - bw / 2, cy - bh / 2, bw, bh, R * 0.28) : ctx.rect(cx - bw / 2, cy - bh / 2, bw, bh);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(224, 38, 38, 0.95)';
+      ctx.font = `800 ${Math.round(R * 0.74)}px "Hiragino Maru Gothic ProN", "Yu Gothic UI", sans-serif`;
+      ctx.fillText(`${score}点`, cx, cy - R * 0.08);
+
+      // Handwritten-style double underline
+      ctx.lineWidth = Math.max(3, R * 0.065);
+      ctx.beginPath();
+      ctx.moveTo(cx - R * 0.78, cy + R * 0.36);
+      ctx.lineTo(cx + R * 0.78, cy + R * 0.32);
+      ctx.moveTo(cx - R * 0.68, cy + R * 0.48);
+      ctx.lineTo(cx + R * 0.70, cy + R * 0.44);
+      ctx.stroke();
     }
     ctx.restore();
   }
 
-  function renderGradeCanvas(canvas, includeHanamaru) {
-    if (!canvas || !gradeSession || !gradeSession.photoImg) return;
-    const img = gradeSession.photoImg;
-    const rot = gradeSession.photoRotation || 0;
+  function renderPhotoCanvas(canvas, img, rotation, score, showOverlay) {
+    if (!canvas || !img) return;
+    const rot = rotation || 0;
     const swapped = rot === 90 || rot === 270;
     const srcW = swapped ? img.naturalHeight : img.naturalWidth;
     const srcH = swapped ? img.naturalWidth : img.naturalHeight;
@@ -562,20 +529,15 @@
     ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
 
-    const refScale = Math.max(w, hPx) / (C.imageMaxLongEdge || 1280);
-    for (const st of gradeSession.stamps) {
-      const px = st.x * w;
-      const py = st.y * hPx;
-      const r = (C.stampSizes[st.size] || C.stampSizes.md) * refScale;
-      if (st.type === 'circle') drawRedCircle(ctx, px, py, r);
-      else if (st.type === 'check') drawRedCheck(ctx, px, py, r);
-      else if (st.type === 'cross') drawRedCross(ctx, px, py, r);
+    if (showOverlay && score !== null && score !== undefined && score !== '') {
+      drawScoreOverlay(ctx, w, hPx, Number(score));
     }
+  }
 
-    if (includeHanamaru) {
-      const { score } = K.computeScore(gradeSession.results);
-      drawScoreAndHanamaru(ctx, w, hPx, score);
-    }
+  function renderGradeCanvas(canvas) {
+    if (!canvas || !gradeSession || !gradeSession.photoImg) return;
+    const { score } = K.computeScore(gradeSession.results);
+    renderPhotoCanvas(canvas, gradeSession.photoImg, gradeSession.photoRotation, score, gradeSession.showScoreOverlay);
   }
 
   // ---------- grading session helpers ----------
@@ -597,10 +559,8 @@
       comment: '',
       photoImg: null,
       photoRotation: 0,
-      stamps: [],
-      stampTool: 'circle',
-      stampSize: 'md',
-      previewFinal: false,
+      showScoreOverlay: true,
+      dupMode: 'replace',
       zoomed: false,
       saving: false,
     };
@@ -611,6 +571,22 @@
     view = 'grade';
     renderAll();
     window.scrollTo(0, 0);
+  }
+
+  async function rebuildAndSyncProgress(childIds, nowIso) {
+    const uniqueIds = [...new Set((childIds || []).filter(Boolean))];
+    const nowMs = Date.now();
+    for (const cid of uniqueIds) {
+      const rebuilt = K.rebuildProgress(records, cid, childProgress(cid), nowIso, C);
+      progressByChild[cid] = { items: rebuilt.items, updatedAt: nowMs };
+    }
+    persistLocal();
+    if (!sync) return;
+    for (const cid of uniqueIds) {
+      const mergedProg = await sync.pushProgress(cid, progressByChild[cid].items, nowMs);
+      progressByChild[cid] = { items: mergedProg.items, updatedAt: mergedProg.updatedAt };
+    }
+    persistLocal();
   }
 
   function lookupPrintByInput(rawInput) {
@@ -652,7 +628,7 @@
     let base64Jpeg = '';
     if (gradeSession.photoImg) {
       const off = document.createElement('canvas');
-      renderGradeCanvas(off, true);
+      renderGradeCanvas(off);
       const dataUrl = off.toDataURL('image/jpeg', C.imageJpegQuality || 0.72);
       base64Jpeg = dataUrl.replace(/^data:image\/jpeg;base64,/, '');
       imagePath = L.drillImage(yr, recId);
@@ -677,21 +653,45 @@
       savedAt: nowIso,
     };
 
-    // Update local records, spaced-repetition progress, and print history
-    records = K.mergeById(records, [record], 'savedAt');
-    const prevProg = childProgress(gradeSession.childId);
-    const nextProg = K.applyGrading(prevProg, gradeSession.results, dt, nowIso, C);
-    progressByChild[gradeSession.childId] = { items: nextProg.items, updatedAt: Date.now() };
+    const existingSame = K.findActivePrintRecords(records, gradeSession.code, gradeSession.printId);
+    const toReplace = (gradeSession.dupMode !== 'add' && existingSame.length > 0) ? existingSame : [];
+    const tombstones = toReplace.map((old) => Object.assign({}, old, { deleted: true, savedAt: nowIso }));
+    const affectedChildren = new Set([gradeSession.childId]);
+    const affectedDates = new Set([dt]);
+    for (const old of toReplace) {
+      affectedChildren.add(old.childId);
+      if (old.date) affectedDates.add(old.date);
+    }
 
+    // Group record changes by year
+    const byYear = new Map();
+    for (const item of tombstones.concat([record])) {
+      const y = Number(String(item.date || dt).slice(0, 4));
+      if (!byYear.has(y)) byYear.set(y, []);
+      byYear.get(y).push(item);
+    }
+
+    records = K.mergeById(records, tombstones.concat([record]), 'savedAt');
     const matchingPrint = prints.find((p) => p.id === gradeSession.printId || p.code === gradeSession.code);
     let updatedPrint = null;
     if (matchingPrint) {
-      updatedPrint = Object.assign({}, matchingPrint, { gradedRecordId: recId, updatedAt: nowIso });
+      updatedPrint = Object.assign({}, matchingPrint, {
+        childId: gradeSession.childId,
+        gradedRecordId: recId,
+        updatedAt: nowIso,
+      });
       prints = K.mergeById(prints, [updatedPrint], 'updatedAt');
     }
     if (!settings.since || dt < settings.since) {
       settings.since = dt;
       settings.updatedAt = Date.now();
+    }
+
+    // Rebuild local progress cleanly for all affected children
+    const nowMs = Date.now();
+    for (const cid of affectedChildren) {
+      const rebuilt = K.rebuildProgress(records, cid, childProgress(cid), nowIso, C);
+      progressByChild[cid] = { items: rebuilt.items, updatedAt: nowMs };
     }
     persistLocal();
 
@@ -700,14 +700,17 @@
       renderSync();
       try {
         if (base64Jpeg) await sync.uploadImage(yr, recId, base64Jpeg);
-        const mergedRecs = await sync.pushRecords(yr, [record]);
-        const yStr = String(yr);
-        records = records.filter((r) => !String(r.date || '').startsWith(yStr)).concat(mergedRecs);
-        const mergedProg = await sync.pushProgress(gradeSession.childId, nextProg.items, Date.now());
-        progressByChild[gradeSession.childId] = { items: mergedProg.items, updatedAt: mergedProg.updatedAt };
+        for (const [y, list] of byYear.entries()) {
+          const mergedRecs = await sync.pushRecords(y, list);
+          const yStr = String(y);
+          records = records.filter((r) => !String(r.date || '').startsWith(yStr)).concat(mergedRecs);
+        }
+        await rebuildAndSyncProgress([...affectedChildren], nowIso);
         if (updatedPrint) {
-          const mergedPrints = await sync.pushPrints(yr, [updatedPrint]);
-          prints = prints.filter((p) => !String(p.date || '').startsWith(yStr)).concat(mergedPrints);
+          const pYr = Number(String(updatedPrint.date || dt).slice(0, 4));
+          const mergedPrints = await sync.pushPrints(pYr, [updatedPrint]);
+          const pyStr = String(pYr);
+          prints = prints.filter((p) => !String(p.date || '').startsWith(pyStr)).concat(mergedPrints);
         }
         if (!fileShas[L.drillSettings]) await sync.pushSettings(settings);
         syncState = 'ok';
@@ -719,8 +722,10 @@
       renderSync();
     }
 
-    toast(`${score}点で保存しました！`);
-    rejudgeFrom(dt);
+    selChildId = gradeSession.childId;
+    save(LS.sel, selChildId);
+    toast(toReplace.length ? `${score}点で上書き保存しました！` : `${score}点で保存しました！`);
+    for (const d of affectedDates) rejudgeFrom(d);
     gradeSession = null;
     view = 'album';
     renderAll();
@@ -787,10 +792,113 @@
     window.scrollTo(0, 0);
   }
 
+  async function updateRecord(rec, edits) {
+    const nowIso = new Date().toISOString();
+    const oldChildId = rec.childId;
+    const oldDate = rec.date;
+    const newChildId = edits.childId || rec.childId;
+    const newDate = K.isDate(edits.date) ? edits.date : rec.date;
+    const oldYr = Number(String(oldDate).slice(0, 4));
+    const newYr = Number(String(newDate).slice(0, 4));
+
+    let nextImagePath = rec.imagePath || '';
+    let base64Jpeg = '';
+    let uploadRecId = '';
+    if (edits.newPhotoImg) {
+      const off = document.createElement('canvas');
+      const useScore = edits.score !== undefined ? edits.score : rec.score;
+      renderPhotoCanvas(off, edits.newPhotoImg, edits.newPhotoRotation || 0, useScore, edits.showScoreOverlay !== false);
+      const dataUrl = off.toDataURL('image/jpeg', C.imageJpegQuality || 0.72);
+      base64Jpeg = dataUrl.replace(/^data:image\/jpeg;base64,/, '');
+      uploadRecId = `${rec.id}_${Date.now().toString(36).slice(-4)}`;
+      nextImagePath = L.drillImage(newYr, uploadRecId);
+      imageCache.set(nextImagePath, dataUrl);
+    }
+
+    const updated = Object.assign({}, rec, {
+      childId: newChildId,
+      date: newDate,
+      comment: edits.comment !== undefined ? String(edits.comment).trim() : (rec.comment || ''),
+      imagePath: nextImagePath,
+      savedAt: nowIso,
+    });
+    if (rec.mode === 'quick') {
+      if (edits.subject) updated.subject = edits.subject;
+      if (edits.sheets !== undefined) updated.sheets = Math.max(1, Math.min(10, Math.round(Number(edits.sheets) || 1)));
+      if (edits.score !== undefined) updated.score = edits.score;
+    }
+
+    const changedRecords = [];
+    if (oldYr !== newYr) {
+      // Move across year files: tombstone old ID in old year, create new ID in new year
+      changedRecords.push(Object.assign({}, rec, { deleted: true, savedAt: nowIso }));
+      updated.id = `${rec.id}_m${Date.now().toString(36).slice(-3)}`;
+    }
+    changedRecords.push(updated);
+    records = K.mergeById(records, changedRecords, 'savedAt');
+
+    let updatedPrint = null;
+    if (oldChildId !== newChildId && (rec.printId || rec.printCode)) {
+      const mp = prints.find((p) => (rec.printId && p.id === rec.printId) || (rec.printCode && p.code === rec.printCode));
+      if (mp) {
+        updatedPrint = Object.assign({}, mp, { childId: newChildId, updatedAt: nowIso });
+        prints = K.mergeById(prints, [updatedPrint], 'updatedAt');
+      }
+    }
+
+    const affectedChildren = [...new Set([oldChildId, newChildId])];
+    const nowMs = Date.now();
+    for (const cid of affectedChildren) {
+      const rebuilt = K.rebuildProgress(records, cid, childProgress(cid), nowIso, C);
+      progressByChild[cid] = { items: rebuilt.items, updatedAt: nowMs };
+    }
+    persistLocal();
+
+    if (sync) {
+      syncState = 'saving';
+      renderSync();
+      try {
+        if (base64Jpeg) await sync.uploadImage(newYr, uploadRecId, base64Jpeg);
+        const byYear = new Map();
+        for (const r of changedRecords) {
+          const y = Number(String(r.date).slice(0, 4));
+          if (!byYear.has(y)) byYear.set(y, []);
+          byYear.get(y).push(r);
+        }
+        for (const [y, list] of byYear.entries()) {
+          const mergedRecs = await sync.pushRecords(y, list);
+          const yStr = String(y);
+          records = records.filter((r) => !String(r.date || '').startsWith(yStr)).concat(mergedRecs);
+        }
+        await rebuildAndSyncProgress(affectedChildren, nowIso);
+        if (updatedPrint) {
+          const pYr = Number(String(updatedPrint.date).slice(0, 4));
+          const mergedPrints = await sync.pushPrints(pYr, [updatedPrint]);
+          const pyStr = String(pYr);
+          prints = prints.filter((p) => !String(p.date || '').startsWith(pyStr)).concat(mergedPrints);
+        }
+        syncState = 'ok';
+        persistLocal();
+      } catch (e) {
+        syncKind = (e && e.kind) || 'unknown';
+        syncState = syncKind === 'offline' ? 'offline' : 'error';
+      }
+      renderSync();
+    }
+
+    rejudgeFrom(oldDate);
+    if (newDate !== oldDate) rejudgeFrom(newDate);
+    closeModal();
+    toast(oldChildId !== newChildId ? '子どもと復習進捗を修正しました' : '記録を修正しました');
+    renderAll();
+  }
+
   async function deleteRecord(rec) {
     const nowIso = new Date().toISOString();
     const deleted = Object.assign({}, rec, { deleted: true, savedAt: nowIso });
     records = K.mergeById(records, [deleted], 'savedAt');
+    const rebuilt = K.rebuildProgress(records, rec.childId, childProgress(rec.childId), nowIso, C);
+    progressByChild[rec.childId] = { items: rebuilt.items, updatedAt: Date.now() };
     persistLocal();
     if (sync) {
       syncState = 'saving';
@@ -800,6 +908,7 @@
         const mergedRecs = await sync.pushRecords(yr, [deleted]);
         const yStr = String(yr);
         records = records.filter((r) => !String(r.date || '').startsWith(yStr)).concat(mergedRecs);
+        await rebuildAndSyncProgress([rec.childId], nowIso);
         syncState = 'ok';
         persistLocal();
       } catch (e) {
@@ -817,7 +926,12 @@
   // ---------- QR Scanner Modal (BarcodeDetector + vendored jsQR for iPad Safari + photo fallback) ----------
   let activeStream = null;
   let qrScanTimer = 0;
+  let kidAnimTimer = 0;
+  function stopKidAnim() {
+    if (kidAnimTimer) { clearTimeout(kidAnimTimer); kidAnimTimer = 0; }
+  }
   function closeModal() {
+    stopKidAnim();
     if (qrScanTimer) { clearTimeout(qrScanTimer); qrScanTimer = 0; }
     if (activeStream) {
       for (const tr of activeStream.getTracks()) tr.stop();
@@ -987,8 +1101,323 @@
     }
   }
 
-  // ---------- Album detail modal ----------
+  // ---------- Kid-Friendly Answer & Stroke-Order Viewer (v1.8) ----------
+  function parseStrokeStart(pathD) {
+    const m = String(pathD || '').match(/^[Mm]\s*([0-9.+-]+)[,\s]+([0-9.+-]+)/);
+    return m ? { x: parseFloat(m[1]), y: parseFloat(m[2]) } : null;
+  }
+
+  function svgEl(tag, attrs) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, String(v));
+    return el;
+  }
+
+  /** Opens the kid-friendly answer & kanji stroke-order viewer modal.
+   *  opts: { problems: Problem[], results: { [id]: boolean }, initialFilter?: 'wrong'|'all', initialProblemId?: string, title?: string }
+   */
+  function openKidAnswerViewer(opts) {
+    stopKidAnim();
+    const allProbs = (opts && opts.problems) || [];
+    if (!allProbs.length) { toast('表示できる問題がありません'); return; }
+    const results = (opts && opts.results) || {};
+    const wrongProbs = allProbs.filter((p) => results[p.id] === false);
+    const numMap = new Map(allProbs.map((p, i) => [p.id, i + 1]));
+
+    let filter = opts.initialFilter || (wrongProbs.length ? 'wrong' : 'all');
+    if (filter === 'wrong' && !wrongProbs.length) filter = 'all';
+
+    const listOf = () => (filter === 'wrong' ? wrongProbs : allProbs);
+    let idx = 0;
+    if (opts.initialProblemId) {
+      const found = listOf().findIndex((p) => p.id === opts.initialProblemId);
+      if (found >= 0) idx = found;
+    }
+
+    let selCharIdx = 0;
+    let step = -1; // -1 = show all strokes, 0..N-1 = currently drawing stroke (step+1)
+    let playing = false;
+
+    const pickDefaultCharIdx = (p) => {
+      const chars = [...String(p.answer || '')];
+      if (p.kanji) {
+        const kIdx = chars.indexOf(p.kanji);
+        if (kIdx >= 0) return kIdx;
+      }
+      const firstKanji = chars.findIndex((c) => /[\u4e00-\u9faf]/.test(c));
+      return firstKanji >= 0 ? firstKanji : 0;
+    };
+
+    const panel = $('modal-panel');
+    const strokesDict = (typeof window !== 'undefined' && window.DrillKanjiStrokes) || {};
+
+    const resetChar = () => {
+      stopKidAnim();
+      playing = false;
+      const p = listOf()[idx];
+      selCharIdx = p ? pickDefaultCharIdx(p) : 0;
+      step = -1;
+    };
+    resetChar();
+
+    function drawViewer() {
+      panel.textContent = '';
+      const list = listOf();
+      if (!list.length) return;
+      if (idx >= list.length) idx = list.length - 1;
+      if (idx < 0) idx = 0;
+      const p = list[idx];
+      const origNum = numMap.get(p.id) || (idx + 1);
+      const chars = [...String(p.answer || '')];
+      if (selCharIdx >= chars.length) selCharIdx = 0;
+      const activeChar = chars[selCharIdx] || '';
+      const strokeData = strokesDict[activeChar] || null;
+      const totalStrokes = strokeData ? strokeData.p.length : 0;
+
+      // Header
+      const header = h('div', { class: 'row-between' }, [
+        h('strong', { style: { 'font-size': '17px' }, text: opts.title || 'こたえ・かきじゅん' }),
+        h('button', { type: 'button', class: 'btn btn-sm', text: 'とじる', onclick: closeModal }),
+      ]);
+
+      // Filter pills (wrong only vs all)
+      const filterRow = wrongProbs.length
+        ? h('div', { class: 'row' }, [
+          h('button', {
+            type: 'button',
+            class: `btn btn-sm${filter === 'wrong' ? ' btn-primary' : ''}`,
+            text: `まちがえた問題（${wrongProbs.length}問）`,
+            onclick: () => { filter = 'wrong'; idx = 0; resetChar(); drawViewer(); },
+          }),
+          h('button', {
+            type: 'button',
+            class: `btn btn-sm${filter === 'all' ? ' btn-primary' : ''}`,
+            text: `ぜんぶの問題（${allProbs.length}問）`,
+            onclick: () => { filter = 'all'; idx = 0; resetChar(); drawViewer(); },
+          }),
+        ])
+        : null;
+
+      // Problem number chips
+      const qChips = h('div', { class: 'kid-q-chips' }, list.map((item, i) => {
+        const isWrong = results[item.id] === false;
+        return h('button', {
+          type: 'button',
+          class: `kid-q-chip${isWrong ? ' is-wrong' : ''}${i === idx ? ' active' : ''}`,
+          text: `(${numMap.get(item.id) || (i + 1)})`,
+          onclick: () => { idx = i; resetChar(); drawViewer(); },
+        });
+      }));
+
+      // Prompt box
+      const segs = K.parsePrompt(p.prompt);
+      const promptBox = h('div', { class: 'kid-prompt-box' }, [
+        h('span', { text: `(${origNum}) ` }),
+        ...segs.map((s) => (s.target ? h('span', { class: 'hi', text: s.text }) : document.createTextNode(s.text))),
+      ]);
+
+      // Tappable character tiles of the answer
+      const charRow = h('div', { class: 'kid-char-row' }, chars.map((chChar, ci) =>
+        h('button', {
+          type: 'button',
+          class: `kid-char-btn${ci === selCharIdx ? ' active' : ''}`,
+          'aria-pressed': String(ci === selCharIdx),
+          text: chChar,
+          onclick: () => {
+            stopKidAnim();
+            playing = false;
+            selCharIdx = ci;
+            step = -1;
+            drawViewer();
+          },
+        }),
+      ));
+
+      // Stroke SVG board
+      const box = h('div', { class: 'stroke-box' });
+      let activePathEl = null;
+      if (strokeData) {
+        const svg = svgEl('svg', { class: 'stroke-svg', viewBox: '0 0 109 109', role: 'img', 'aria-label': `「${activeChar}」の書き順` });
+
+        // 1. Faint background guide of all strokes
+        const bgGroup = svgEl('g', { fill: 'none', stroke: '#e6e0d6', 'stroke-width': 5.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+        for (const d of strokeData.p) bgGroup.appendChild(svgEl('path', { d }));
+        svg.appendChild(bgGroup);
+
+        // 2. Drawn strokes (all if step === -1, else 0..step)
+        const showCount = step < 0 ? totalStrokes : Math.min(step + 1, totalStrokes);
+        const fgGroup = svgEl('g', { fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+        for (let i = 0; i < showCount; i++) {
+          const isCur = step >= 0 && i === step;
+          const pathEl = svgEl('path', {
+            d: strokeData.p[i],
+            stroke: isCur ? '#e02b2b' : '#1f2937',
+            'stroke-width': isCur ? 6.4 : 5.4,
+          });
+          if (isCur) activePathEl = pathEl;
+          fgGroup.appendChild(pathEl);
+        }
+        svg.appendChild(fgGroup);
+
+        // 3. Red dot at active stroke's start point
+        if (step >= 0 && step < totalStrokes) {
+          const pt = parseStrokeStart(strokeData.p[step]);
+          if (pt) {
+            svg.appendChild(svgEl('circle', { cx: pt.x, cy: pt.y, r: 4.2, fill: '#e02b2b', stroke: '#fff', 'stroke-width': 1.4 }));
+          }
+        }
+
+        // 4. Stroke numbers (KanjiVG coordinates)
+        const numGroup = svgEl('g', { 'font-family': '"BIZ UDPGothic", sans-serif', 'font-weight': '700' });
+        for (let i = 0; i < totalStrokes; i++) {
+          const nx = strokeData.n[i * 2];
+          const ny = strokeData.n[i * 2 + 1];
+          const isCur = step >= 0 && i === step;
+          const isDone = step < 0 || i <= step;
+          const txt = svgEl('text', {
+            x: nx,
+            y: ny,
+            'font-size': isCur ? 11.5 : 8.2,
+            fill: isCur ? '#d61f1f' : (isDone ? '#3567a6' : '#a8a095'),
+          });
+          txt.textContent = String(i + 1);
+          numGroup.appendChild(txt);
+        }
+        svg.appendChild(numGroup);
+        box.append(svg);
+      } else {
+        box.append(h('span', { class: 'stroke-fallback-char', text: activeChar }));
+      }
+
+      const startPlay = () => {
+        if (!totalStrokes) return;
+        stopKidAnim();
+        playing = true;
+        step = 0;
+        drawViewer();
+        const advance = () => {
+          if (!playing) return;
+          if (step + 1 < totalStrokes) {
+            step++;
+            drawViewer();
+            kidAnimTimer = setTimeout(advance, 880);
+          } else {
+            playing = false;
+            drawViewer();
+          }
+        };
+        kidAnimTimer = setTimeout(advance, 880);
+      };
+
+      const metaText = strokeData
+        ? `「${activeChar}」 全 ${totalStrokes} 画`
+        : `「${activeChar}」（お手本）`;
+      const stepBadge = strokeData
+        ? (step < 0 ? 'ぜんぶ表示中' : `いま ${step + 1} 画目`)
+        : '';
+
+      const controls = strokeData
+        ? h('div', { class: 'stroke-controls' }, [
+          h('button', {
+            type: 'button',
+            class: 'btn btn-primary btn-sm',
+            text: playing ? '■ とめる' : '▶ かきじゅん再生',
+            onclick: () => {
+              if (playing) { stopKidAnim(); playing = false; drawViewer(); }
+              else startPlay();
+            },
+          }),
+          h('button', {
+            type: 'button',
+            class: 'btn btn-sm',
+            disabled: step === 0,
+            text: '◀ 1画もどる',
+            onclick: () => {
+              stopKidAnim();
+              playing = false;
+              step = step < 0 ? totalStrokes - 1 : Math.max(0, step - 1);
+              drawViewer();
+            },
+          }),
+          h('button', {
+            type: 'button',
+            class: 'btn btn-sm',
+            text: '1画すすむ ▶',
+            onclick: () => {
+              stopKidAnim();
+              playing = false;
+              step = step < 0 ? 0 : (step + 1 >= totalStrokes ? -1 : step + 1);
+              drawViewer();
+            },
+          }),
+          h('button', {
+            type: 'button',
+            class: 'btn btn-sm',
+            disabled: step < 0,
+            text: 'ぜんぶ表示',
+            onclick: () => { stopKidAnim(); playing = false; step = -1; drawViewer(); },
+          }),
+        ])
+        : null;
+
+      const stage = h('div', { class: 'stroke-stage' }, [
+        h('div', { class: 'stroke-meta' }, [
+          h('span', { text: metaText }),
+          stepBadge ? h('span', { class: 'badge badge-primary', text: stepBadge }) : null,
+        ]),
+        box,
+        controls,
+      ]);
+
+      const tipEl = p.tip ? h('div', { class: 'kid-tip', text: `かきかたポイント：${p.tip}` }) : null;
+
+      const nav = list.length > 1
+        ? h('div', { class: 'kid-nav' }, [
+          h('button', {
+            type: 'button', class: 'btn', disabled: idx === 0, text: '◀ まえの問題',
+            onclick: () => { idx--; resetChar(); drawViewer(); },
+          }),
+          h('button', {
+            type: 'button', class: 'btn btn-primary', disabled: idx >= list.length - 1, text: 'つぎの問題 ▶',
+            onclick: () => { idx++; resetChar(); drawViewer(); },
+          }),
+        ])
+        : null;
+
+      panel.append(h('div', { class: 'kid-viewer' }, [
+        header,
+        filterRow,
+        list.length > 1 ? qChips : null,
+        promptBox,
+        chars.length > 1 ? h('div', { class: 'muted', style: { 'text-align': 'center', 'font-size': '12px' }, text: '下の文字をタップすると書き順が切りかわります' }) : null,
+        charRow,
+        stage,
+        tipEl,
+        nav,
+      ]));
+
+      // Animate the currently active stroke drawing from start to end
+      if (activePathEl && typeof activePathEl.getTotalLength === 'function') {
+        try {
+          const len = activePathEl.getTotalLength();
+          if (len > 0) {
+            activePathEl.style.strokeDasharray = String(len);
+            activePathEl.style.strokeDashoffset = String(len);
+            activePathEl.getBoundingClientRect();
+            activePathEl.style.transition = 'stroke-dashoffset 0.55s ease-out';
+            activePathEl.style.strokeDashoffset = '0';
+          }
+        } catch (e) { /* non-SVG-layout environment */ }
+      }
+    }
+
+    drawViewer();
+    $('modal').hidden = false;
+  }
+
+  // ---------- Album detail modal (with Kid Viewer + Record Edit / Move / Photo Replace) ----------
   function openRecordModal(rec) {
+    stopKidAnim();
     const panel = $('modal-panel');
     panel.textContent = '';
     const ch = settings.children.find((c) => c.id === rec.childId);
@@ -1032,21 +1461,175 @@
       ]));
     }
 
+    const recProblems = Object.keys(rec.results || {}).map((id) => problemById(id)).filter(Boolean);
     const missed = Object.entries(rec.results || {}).filter(([, ok]) => !ok).map(([id]) => problemById(id)).filter(Boolean);
+    if (recProblems.length) {
+      panel.append(h('div', { class: 'row', style: { 'margin-bottom': '10px' } }, [
+        h('button', {
+          type: 'button',
+          class: 'btn btn-primary btn-sm',
+          text: missed.length ? `こたえ・書き順を見る（まちがえた ${missed.length}問）` : 'こたえ・書き順を見る（子ども用）',
+          onclick: () => openKidAnswerViewer({
+            problems: recProblems,
+            results: rec.results || {},
+            initialFilter: missed.length ? 'wrong' : 'all',
+            title: `${ch ? ch.name : ''} のこたえ・かきじゅん`,
+          }),
+        }),
+      ]));
+    }
+
     if (missed.length) {
       panel.append(
-        h('h3', { text: `まちがえた問題（${missed.length}問・次回優先出題）` }),
+        h('h3', { text: `まちがえた問題（${missed.length}問・タップで書き順を表示）` }),
         h('div', { class: 'stack' }, missed.map((p) =>
-          h('div', { class: 'row', style: { padding: '6px 10px', background: 'var(--bad-soft)', 'border-radius': '8px' } }, [
+          h('button', {
+            type: 'button',
+            class: 'missed-row-btn',
+            onclick: () => openKidAnswerViewer({
+              problems: recProblems,
+              results: rec.results || {},
+              initialFilter: 'wrong',
+              initialProblemId: p.id,
+              title: `${ch ? ch.name : ''} のこたえ・かきじゅん`,
+            }),
+          }, [
             h('strong', { style: { 'font-size': '22px' }, text: p.answer }),
             h('span', { text: p.prompt.replace(/\[|\]/g, '') }),
             h('span', { class: 'muted', text: p.tip }),
+            h('span', { class: 'badge badge-primary', style: { 'margin-left': 'auto' }, text: '書き順 ▶' }),
           ]),
         )),
       );
     } else if (rec.mode !== 'quick') {
       panel.append(h('p', { class: 'badge badge-ok', text: 'ぜんもん せいかい！すばらしい！' }));
     }
+
+    // Inline Record Editor (change child, date, comment, quick fields, add/replace photo)
+    const editHost = h('div');
+    let editOpen = false;
+    const draft = {
+      childId: rec.childId,
+      date: rec.date,
+      comment: rec.comment || '',
+      subject: rec.subject || 'kanji',
+      sheets: K.sheetsOf(rec),
+      score: hasScore ? String(rec.score) : '',
+      newPhotoImg: null,
+      newPhotoRotation: 0,
+      showScoreOverlay: true,
+      saving: false,
+    };
+
+    const renderEditPanel = () => {
+      editHost.textContent = '';
+      if (!editOpen) return;
+
+      const childSel = h('select', {
+        onchange: (e) => { draft.childId = e.target.value; },
+      }, settings.children.map((c) => h('option', { value: c.id, text: `${c.name}（小${c.grade}）`, selected: c.id === draft.childId })));
+      const dateIn = h('input', {
+        type: 'date', value: draft.date,
+        onchange: (e) => { if (K.isDate(e.target.value)) draft.date = e.target.value; },
+      });
+      const commentIn = h('input', {
+        type: 'text', value: draft.comment, placeholder: 'コメント（任意）',
+        oninput: (e) => { draft.comment = e.target.value; },
+      });
+
+      const quickFields = [];
+      if (rec.mode === 'quick') {
+        const sSel = h('select', { onchange: (e) => { draft.subject = e.target.value; } },
+          C.subjects.map((s) => h('option', { value: s.id, text: s.name, selected: s.id === draft.subject })));
+        const shSel = h('select', { onchange: (e) => { draft.sheets = Number(e.target.value) || 1; } },
+          [1, 2, 3, 4, 5, 6, 8, 10].map((n) => h('option', { value: String(n), text: `${n}枚`, selected: n === draft.sheets })));
+        const scIn = h('input', {
+          type: 'number', min: '0', max: '100', inputmode: 'numeric', value: draft.score, placeholder: '任意',
+          oninput: (e) => { draft.score = e.target.value; },
+        });
+        quickFields.push(
+          h('div', { class: 'field' }, [h('label', { text: '科目' }), sSel]),
+          h('div', { class: 'field' }, [h('label', { text: '枚数' }), shSel]),
+          h('div', { class: 'field' }, [h('label', { text: '点数（任意）' }), scIn]),
+        );
+      }
+
+      const loadEditPhoto = (file) => {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => { draft.newPhotoImg = img; draft.newPhotoRotation = 0; renderEditPanel(); };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      };
+      const camIn = h('input', { type: 'file', accept: 'image/*', capture: 'environment', style: { display: 'none' }, onchange: (e) => loadEditPhoto(e.target.files && e.target.files[0]) });
+      const galIn = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' }, onchange: (e) => loadEditPhoto(e.target.files && e.target.files[0]) });
+
+      const previewCanvas = draft.newPhotoImg ? h('canvas', { style: { 'max-width': '100%', 'border-radius': '8px', 'margin-top': '8px' } }) : null;
+
+      editHost.append(h('div', { class: 'edit-panel stack' }, [
+        h('strong', { text: 'この記録を修正する（子ども変更時は漢字の復習進捗も自動で再計算されます）' }),
+        h('div', { class: 'form-grid' }, [
+          h('div', { class: 'field' }, [h('label', { text: '子ども' }), childSel]),
+          h('div', { class: 'field' }, [h('label', { text: '学習日' }), dateIn]),
+          ...quickFields,
+          h('div', { class: 'field', style: { 'grid-column': '1 / -1' } }, [h('label', { text: 'コメント' }), commentIn]),
+        ]),
+        h('div', {}, [
+          camIn, galIn,
+          h('div', { class: 'row' }, [
+            h('button', { type: 'button', class: 'btn btn-sm', text: rec.imagePath ? 'カメラで写真を撮り直す' : 'カメラで写真を追加', onclick: () => camIn.click() }),
+            h('button', { type: 'button', class: 'btn btn-sm', text: '写真を選ぶ', onclick: () => galIn.click() }),
+            draft.newPhotoImg ? h('button', { type: 'button', class: 'btn btn-sm', text: '90°回転', onclick: () => { draft.newPhotoRotation = (draft.newPhotoRotation + 90) % 360; renderEditPanel(); } }) : null,
+            draft.newPhotoImg ? h('button', { type: 'button', class: 'btn btn-sm', text: '差し替え取消', onclick: () => { draft.newPhotoImg = null; renderEditPanel(); } }) : null,
+          ]),
+          draft.newPhotoImg ? h('label', { class: 'row', style: { 'font-size': '13px', 'margin-top': '6px', cursor: 'pointer' } }, [
+            h('input', { type: 'checkbox', checked: draft.showScoreOverlay, onchange: (e) => { draft.showScoreOverlay = e.target.checked; renderEditPanel(); } }),
+            h('span', { text: Number(rec.score) === 100 ? '写真に満点花丸（100点）を入れる' : '写真に点数を表示する' }),
+          ]) : null,
+          previewCanvas,
+        ]),
+        h('div', { class: 'row' }, [
+          h('button', {
+            type: 'button', class: 'btn btn-ok btn-sm', disabled: draft.saving,
+            text: draft.saving ? '保存しています…' : '修正を保存する',
+            onclick: () => {
+              draft.saving = true;
+              renderEditPanel();
+              const parsedScore = rec.mode === 'quick'
+                ? (String(draft.score || '').trim() !== '' && Number.isFinite(Number(draft.score)) ? Math.max(0, Math.min(100, Math.round(Number(draft.score)))) : null)
+                : rec.score;
+              updateRecord(rec, {
+                childId: draft.childId,
+                date: draft.date,
+                comment: draft.comment,
+                subject: draft.subject,
+                sheets: draft.sheets,
+                score: parsedScore,
+                newPhotoImg: draft.newPhotoImg,
+                newPhotoRotation: draft.newPhotoRotation,
+                showScoreOverlay: draft.showScoreOverlay,
+              });
+            },
+          }),
+          h('button', { type: 'button', class: 'btn btn-sm', text: 'キャンセル', onclick: () => { editOpen = false; renderEditPanel(); } }),
+        ]),
+      ]));
+
+      if (previewCanvas && draft.newPhotoImg) {
+        const useScore = rec.mode === 'quick'
+          ? (String(draft.score || '').trim() !== '' ? Number(draft.score) : null)
+          : rec.score;
+        renderPhotoCanvas(previewCanvas, draft.newPhotoImg, draft.newPhotoRotation, useScore, draft.showScoreOverlay);
+      }
+    };
+
+    const editBtn = h('button', {
+      type: 'button', class: 'btn btn-sm', text: 'この記録を修正する',
+      onclick: () => { editOpen = !editOpen; renderEditPanel(); },
+    });
 
     const delBtn = h('button', { type: 'button', class: 'btn btn-sm btn-danger', text: 'この記録を消す' });
     delBtn.addEventListener('click', () => {
@@ -1058,7 +1641,10 @@
       }
       deleteRecord(rec);
     });
-    panel.append(h('div', { class: 'row', style: { 'margin-top': '14px', 'justify-content': 'flex-end' } }, [delBtn]));
+    panel.append(
+      editHost,
+      h('div', { class: 'row-between', style: { 'margin-top': '14px' } }, [editBtn, delBtn]),
+    );
 
     $('modal').hidden = false;
   }
@@ -1631,7 +2217,7 @@
     }
 
     const footer = h('div', { class: 'sheet-footer' }, [
-      h('span', { text: `${C.appName}　作成日: ${currentSheet.date}　全${total}問` }),
+      h('span', { text: `${C.appName}　対象: ${ch.name}　作成日: ${currentSheet.date}　全${total}問` }),
       h('span', { text: `プリントID: ${currentSheet.code}` }),
     ]);
 
@@ -1713,6 +2299,32 @@
       h('span', { text: 'なまえを印字する' }),
     ]);
 
+    const mismatch = K.findGradeMismatch(settings.children, ch, printOpts.grade);
+    const mismatchBanner = mismatch
+      ? h('div', { class: 'warn-banner' }, [
+        h('span', {
+          text: mismatch.suggested
+            ? `現在「${ch.name}（小${ch.grade}）」が選ばれています。${mismatch.suggested.name}（小${mismatch.selectedGrade}）のプリントですか？`
+            : `現在「${ch.name}（小${ch.grade}）」が選ばれています（選択中の学年：小学${mismatch.selectedGrade}年生）。`,
+        }),
+        mismatch.suggested
+          ? h('button', {
+            type: 'button',
+            class: 'btn btn-sm btn-primary',
+            text: `${mismatch.suggested.name} に切り替える`,
+            onclick: () => {
+              selChildId = mismatch.suggested.id;
+              save(LS.sel, selChildId);
+              printOpts.grade = mismatch.suggested.grade;
+              printOpts.unit = '';
+              currentSheet = buildSheet(printOpts);
+              renderAll();
+            },
+          })
+          : null,
+      ])
+      : null;
+
     root.append(h('section', { class: 'card no-print' }, [
       h('div', { class: 'row-between', style: { 'margin-bottom': '10px' } }, [
         h('h2', { style: { margin: 0 }, text: `${ch.name} のプリント作成` }),
@@ -1722,6 +2334,7 @@
           h('span', { class: 'badge badge-ok', text: `定着済み ${stats.mastered}/${stats.total}` }),
         ]),
       ]),
+      mismatchBanner,
       h('div', { class: 'form-grid' }, [
         h('div', { class: 'field' }, [h('label', { text: '教科' }), subjectSel]),
         h('div', { class: 'field' }, [h('label', { text: '学年' }), gradeSel]),
@@ -1782,7 +2395,7 @@
     ]));
   }
 
-  // ---------- Render: Tab 2 (Grading & Red-Stamp Canvas) ----------
+  // ---------- Render: Tab 2 (Grading & Photo Capture) ----------
   function renderGradeTab(root) {
     // Print selector card (when no session open, or collapsible switch)
     if (!gradeSession) {
@@ -1864,11 +2477,26 @@
     const gs = gradeSession;
     const ch = settings.children.find((c) => c.id === gs.childId) || child();
     const { score, correct, total } = K.computeScore(gs.results);
+    const wrongCount = total - correct;
+    const gradeMismatch = K.findGradeMismatch(settings.children, ch, gs.grade);
+    const existingSamePrint = K.findActivePrintRecords(records, gs.code, gs.printId);
+
+    const gradeChildSel = h('select', {
+      'aria-label': '採点する子ども',
+      style: { 'min-height': '36px', padding: '4px 10px', 'font-weight': '700' },
+      onchange: (e) => {
+        gs.childId = e.target.value;
+        selChildId = gs.childId;
+        save(LS.sel, selChildId);
+        renderAll();
+      },
+    }, settings.children.map((c) => h('option', { value: c.id, text: `${c.name}（小${c.grade}）`, selected: c.id === gs.childId })));
 
     root.append(h('div', { class: 'row-between', style: { 'margin-bottom': '12px' } }, [
       h('div', { class: 'row' }, [
         h('button', { type: 'button', class: 'btn btn-sm', text: '← 別のプリントを選ぶ', onclick: () => { gradeSession = null; renderMain(); } }),
-        h('strong', { text: `${ch.name}（小${gs.grade}） ID: ${gs.code}` }),
+        gradeChildSel,
+        h('span', { class: 'muted', text: `小${gs.grade}プリント ID: ${gs.code}` }),
       ]),
       h('label', { class: 'row', style: { 'font-size': '13px' } }, [
         h('span', { text: '学習日:' }),
@@ -1881,7 +2509,30 @@
       ]),
     ]));
 
-    // Left panel: Photo capture & red-stamp Canvas
+    if (gradeMismatch) {
+      root.append(h('div', { class: 'warn-banner' }, [
+        h('span', {
+          text: gradeMismatch.suggested
+            ? `このプリントは小学${gs.grade}年生用ですが「${ch.name}（小${ch.grade}）」になっています。${gradeMismatch.suggested.name}（小${gradeMismatch.suggested.grade}）ですか？`
+            : `このプリントは小学${gs.grade}年生用ですが「${ch.name}（小${ch.grade}）」になっています。`,
+        }),
+        gradeMismatch.suggested
+          ? h('button', {
+            type: 'button',
+            class: 'btn btn-sm btn-primary',
+            text: `${gradeMismatch.suggested.name} に変更する`,
+            onclick: () => {
+              gs.childId = gradeMismatch.suggested.id;
+              selChildId = gs.childId;
+              save(LS.sel, selChildId);
+              renderAll();
+            },
+          })
+          : null,
+      ]));
+    }
+
+    // Left panel: Photo capture (paper grading, 100-pt hanamaru overlay only)
     const photoCameraInput = h('input', {
       type: 'file', accept: 'image/*', capture: 'environment', style: { display: 'none' },
       onchange: (e) => handlePhotoFile(e.target.files && e.target.files[0]),
@@ -1891,41 +2542,19 @@
       onchange: (e) => handlePhotoFile(e.target.files && e.target.files[0]),
     });
 
-    const canvas = h('canvas', {
-      onclick: (ev) => {
-        if (!gs.photoImg) return;
-        const rect = canvas.getBoundingClientRect();
-        const x = (ev.clientX - rect.left) / rect.width;
-        const y = (ev.clientY - rect.top) / rect.height;
-        gs.stamps.push({ type: gs.stampTool, x, y, size: gs.stampSize });
-        renderGradeCanvas(canvas, gs.previewFinal);
-      },
-    });
+    const canvas = h('canvas');
 
     const stage = h('div', { class: `canvas-stage${gs.photoImg ? ' has-photo' : ''}${gs.zoomed ? ' zoomed' : ''}` }, [
       gs.photoImg
         ? canvas
         : h('div', { class: 'canvas-empty' }, [
-          h('p', { text: '解き終わったプリントを撮影すると、写真の上に赤丸・花丸スタンプを押してアルバムに残せます。' }),
-          h('p', { class: 'muted', text: '※写真なしでも、右（スマホは下）の解答リストだけで採点・保存できます。' }),
+          h('p', { text: '丸つけ・直し（5回練習）が終わったプリントを撮影すると、がんばりアルバムに残せます。' }),
+          h('p', { class: 'muted', text: '※写真なしで先に保存し、直しが終わったあとにアルバムから写真を追加することもできます。' }),
         ]),
     ]);
 
-    const toolBtn = (id, label) => h('button', {
-      type: 'button',
-      class: `btn btn-sm${gs.stampTool === id ? ' active-tool' : ''}`,
-      text: label,
-      onclick: () => { gs.stampTool = id; renderMain(); },
-    });
-    const sizeBtn = (id, label) => h('button', {
-      type: 'button',
-      class: `btn btn-sm${gs.stampSize === id ? ' active-tool' : ''}`,
-      text: label,
-      onclick: () => { gs.stampSize = id; renderMain(); },
-    });
-
     const leftCard = h('section', { class: 'card' }, [
-      h('h2', { text: 'プリント写真＆赤丸スタンプ' }),
+      h('h2', { text: 'プリント写真（任意）' }),
       photoCameraInput,
       photoGalleryInput,
       h('div', { class: 'canvas-toolbar' }, [
@@ -1933,29 +2562,20 @@
         h('button', { type: 'button', class: 'btn btn-sm', text: '写真を選ぶ', onclick: () => photoGalleryInput.click() }),
         gs.photoImg ? h('button', { type: 'button', class: 'btn btn-sm', text: '90°回転', onclick: () => { gs.photoRotation = (gs.photoRotation + 90) % 360; renderMain(); } }) : null,
         gs.photoImg ? h('button', { type: 'button', class: 'btn btn-sm', text: gs.zoomed ? '全体表示' : '拡大表示', onclick: () => { gs.zoomed = !gs.zoomed; renderMain(); } }) : null,
+        gs.photoImg ? h('button', { type: 'button', class: 'btn btn-sm btn-danger', text: '写真を消す', onclick: () => { gs.photoImg = null; gs.zoomed = false; renderMain(); } }) : null,
       ]),
-      gs.photoImg ? h('div', { class: 'canvas-toolbar' }, [
-        toolBtn('circle', '〇 赤丸'),
-        toolBtn('check', '✓ チェック'),
-        toolBtn('cross', '✕ バツ'),
-        sizeBtn('sm', '小'),
-        sizeBtn('md', '中'),
-        sizeBtn('lg', '大'),
-        h('button', {
-          type: 'button', class: 'btn btn-sm', text: '1つ戻す',
-          disabled: !gs.stamps.length,
-          onclick: () => { gs.stamps.pop(); renderGradeCanvas(canvas, gs.previewFinal); renderMain(); },
+      gs.photoImg ? h('label', { class: 'row', style: { 'font-size': '13px', 'margin-bottom': '8px', cursor: 'pointer' } }, [
+        h('input', {
+          type: 'checkbox',
+          checked: gs.showScoreOverlay,
+          onchange: (e) => { gs.showScoreOverlay = e.target.checked; renderMain(); },
         }),
-        h('button', {
-          type: 'button', class: 'btn btn-sm', text: gs.previewFinal ? '花丸プレビュー中' : '花丸プレビュー',
-          onclick: () => { gs.previewFinal = !gs.previewFinal; renderMain(); },
-        }),
+        h('span', { text: score === 100 ? '右上に満点花丸（100点）を入れる' : '右上に点数（赤ペン表示）を入れる（花丸は満点のみ）' }),
       ]) : null,
       stage,
-      gs.photoImg ? h('p', { class: 'muted', style: { 'margin-top': '8px', 'margin-bottom': 0 }, text: '写真の上をタップすると赤いスタンプを押せます。保存時に右上に点数と大きな花丸を自動合成します。' }) : null,
     ]);
 
-    // Right panel: Fast 〇/✕ answer checklist
+    // Right panel: Fast 〇/✕ answer checklist + Kid Answer/Stroke-Order Viewer
     const ansList = h('div', { class: 'answer-list' }, gs.problems.map((p, idx) => {
       const ok = !!gs.results[p.id];
       const segs = K.parsePrompt(p.prompt);
@@ -1985,15 +2605,54 @@
     });
     const praiseChips = ['よくがんばったね！', '字がとてもきれい！', '100点すごい！', 'つぎもこの調子！', 'まちがえた字を復習しよう！'];
 
+    const dupBox = existingSamePrint.length
+      ? h('div', { class: 'dup-box' }, [
+        h('strong', { text: `このプリント（ID: ${gs.code}）はすでに採点済みです（${existingSamePrint.length}件）` }),
+        h('label', {}, [
+          h('input', {
+            type: 'radio', name: 'dupMode', value: 'replace', checked: gs.dupMode !== 'add',
+            onchange: () => { gs.dupMode = 'replace'; renderMain(); },
+          }),
+          h('span', { text: '前の記録を上書きする（おすすめ・重複しません）' }),
+        ]),
+        h('label', {}, [
+          h('input', {
+            type: 'radio', name: 'dupMode', value: 'add', checked: gs.dupMode === 'add',
+            onchange: () => { gs.dupMode = 'add'; renderMain(); },
+          }),
+          h('span', { text: '別の記録として新しく追加する' }),
+        ]),
+      ])
+      : null;
+
+    const saveBtnLabel = gs.saving
+      ? '保存しています…'
+      : (gs.photoImg
+        ? (score === 100 && gs.showScoreOverlay ? '満点花丸をつけて保存する' : '写真つきで保存する')
+        : '採点結果を保存する（写真なし）');
+
     const rightCard = h('section', { class: 'card' }, [
       h('div', { class: 'score-banner' }, [
         h('div', {}, [
-          h('strong', { text: '解答＆高速採点' }),
-          h('div', { class: 'muted', text: '間違えた問題だけタップして ✕ にしてください' }),
+          h('strong', { text: '解答＆復習チェック' }),
+          h('div', { class: 'muted', text: '紙で丸つけしたあと、間違えた問題だけタップして ✕ にします' }),
         ]),
         h('div', { class: 'score-big', text: `${score}点` }),
       ]),
-      h('div', { class: 'muted', style: { 'margin-bottom': '8px' }, text: `正解 ${correct} / ${total} 問` }),
+      h('div', { class: 'row-between', style: { 'margin-bottom': '10px' } }, [
+        h('div', { class: 'muted', text: `正解 ${correct} / ${total} 問` }),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-primary btn-sm',
+          text: wrongCount > 0 ? `こたえ・書き順を見る（まちがえた ${wrongCount}問）` : 'こたえ・書き順を見る（子ども用）',
+          onclick: () => openKidAnswerViewer({
+            problems: gs.problems,
+            results: gs.results,
+            initialFilter: wrongCount > 0 ? 'wrong' : 'all',
+            title: `${ch.name} のこたえ・かきじゅん`,
+          }),
+        }),
+      ]),
       ansList,
       h('div', { class: 'field', style: { 'margin-top': '14px' } }, [
         h('label', { text: 'おうちの人からのひとこと' }),
@@ -2007,13 +2666,14 @@
           }),
         )),
       ]),
+      dupBox,
       h('div', { class: 'row', style: { 'margin-top': '14px' } }, [
         h('button', {
           type: 'button',
           class: 'btn btn-ok',
           style: { flex: '1' },
           disabled: gs.saving,
-          text: gs.saving ? '保存しています…' : (gs.photoImg ? '花丸をつけて保存する' : '採点結果を保存する（写真なし）'),
+          text: saveBtnLabel,
           onclick: saveGrading,
         }),
       ]),
@@ -2022,7 +2682,7 @@
     root.append(h('div', { class: 'grade-layout' }, [leftCard, rightCard]));
 
     if (gs.photoImg) {
-      renderGradeCanvas(canvas, gs.previewFinal);
+      renderGradeCanvas(canvas);
     }
   }
 
@@ -2034,7 +2694,6 @@
       img.onload = () => {
         gradeSession.photoImg = img;
         gradeSession.photoRotation = 0;
-        gradeSession.stamps = [];
         renderMain();
       };
       img.src = reader.result;
@@ -2155,7 +2814,19 @@
             const detail = st
               ? `${p.kanji}（${p.reading}）連続正解:${st.streak} 誤答:${st.wrongCount} 次回:${st.nextReviewDate || '未定'}`
               : `${p.kanji}（${p.reading}）未出題`;
-            return h('div', { class: `kanji-cell ${cls}`, title: detail, text: p.kanji });
+            return h('button', {
+              type: 'button',
+              class: `kanji-cell ${cls}`,
+              style: { cursor: 'pointer', padding: 0 },
+              title: `${detail}（タップで書き順を表示）`,
+              text: p.kanji,
+              onclick: () => openKidAnswerViewer({
+                problems: [p],
+                results: {},
+                initialFilter: 'all',
+                title: `「${p.kanji}」のかきじゅん`,
+              }),
+            });
           }))
           : null,
         h('h3', { text: '点数の推移グラフ' }),
