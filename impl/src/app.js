@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.5（2026-12-15）';
+  const VERSION = '1.6（2026-12-15）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -260,6 +260,13 @@
     try {
       await flushAllow();
       applyPull(await sync.pull());
+      if (!fileShas[L.drillSettings]) {
+        settings.updatedAt = settings.updatedAt || Date.now();
+        if (!settings.since) settings.since = today();
+        try {
+          settings = K.normalizeSettings(await sync.pushSettings(settings), C);
+        } catch (e) { /* retry on next sync */ }
+      }
       syncState = 'ok';
       if (!allowQ.length) settleAllow();
     } catch (e) {

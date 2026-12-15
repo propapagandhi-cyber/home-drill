@@ -52,7 +52,11 @@
   - `calendar.js`（`JPCal`）を追加し、子どもごとに平日目標枚数（`goalW`）・休日目標枚数（`goalH`）を「設定」タブで設定可能にした。
   - 「採点する」タブに「かんたん記録（印刷なし・市販ドリル等）」を追加（科目・枚数・任意点数・メモ、`mode: "quick"` で `drill/records-<年>.json` に統一保存、既定科目は「漢字」）。アルバム詳細モーダルに 2 段階確認の記録削除を追加。
   - `piano-log` 準拠の週次お小遣い機能（`drill/allowance.json`）を実装：月〜日の週目標達成で連続増額（既定 `100〜500円`）、子ども別の金額テーブル上書き（`kidYen`）、週終了後の自動確定（`settle`）、記録・体調不良日変更時の再判定（`rejudge`）、`piano/settings.json` の体調不良日自動連動（`usePianoSick`）＋ドリル側体調不良日トグル、パスワード `123` の大人画面で残金・支払い登録/取消・ルール編集・再計算。
-  - 自動テスト 21 件全合格、全 JS 構文チェック OK、モックサーバー（`--mount routine=../Routine/impl/src`）上のブラウザ結合検証で `HomeDrill` v1.5 ↔ `Routine` v1.6 間の全操作とコンソールエラー 0 件を確認（**未 push**、Ken の実機確認・push 指示待ち）。
+  - 自動テスト 21 件全合格、全 JS 構文チェック OK、モックサーバー（`--mount routine=../Routine/impl/src`）上のブラウザ結合検証で `HomeDrill` v1.5 ↔ `Routine` v1.6 間の全操作とコンソールエラー 0 件を確認（push・配信済み）。
+- **v1.6 キャッシュ対策＆`drill/settings.json` 自動作成保証（2026-12-15、Antigravity が作業した）**：
+  - `index.html` の CSS / 全 `<script>` に `?v=1.6` を付与し、更新時のブラウザキャッシュ混在を防止。
+  - 設定用リンク（`#c=...`）経由での接続時を含め、`refreshCloud()` 成功時に `drill/settings.json` が未作成なら自動で `Routine-data` へ保存するよう修正（`Routine` の「おうちドリルの子ども」選択肢へ確実に表示させる）。
+  - 自動テスト 21 件全合格を確認し、`main` とタグ `v1.6` を GitHub へ push 済み。
 
 ### Ken がまだ実機・本番で確かめていないこと
 
