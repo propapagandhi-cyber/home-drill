@@ -177,8 +177,10 @@
   //   routine/<person>/<year>.json       one person's entries of one year, a line per day
   //   piano/settings.json                people, goals and options of the piano app  (piano-log)
   //   piano/records-<year>.json          practice sessions of one year, a line per session
+  //   piano/allowance.json               piano allowance rules, settled weeks, pay   (piano-log; read-only in routine-log)
   //   drill/settings.json                children and options of the drill app       (home-drill)
-  //   drill/records-<year>.json          graded drills of one year, a line per sheet (read by routine-log too)
+  //   drill/records-<year>.json          graded/quick drills of one year, 1/line     (read by routine-log too)
+  //   drill/allowance.json               drill allowance rules, settled weeks, pay   (home-drill; read-only in routine-log)
   //   drill/prints-<year>.json           generated prints of one year                (home-drill only)
   //   drill/progress-<child>.json        spaced-repetition progress per child        (home-drill only)
   //   drill/custom-problems.json         parent-added custom problems                (home-drill only)
@@ -188,7 +190,9 @@
     SCHEMA,
     routineConfig: 'routine/config.json',
     pianoSettings: 'piano/settings.json',
+    pianoAllowance: 'piano/allowance.json',
     drillSettings: 'drill/settings.json',
+    drillAllowance: 'drill/allowance.json',
     drillCustomProblems: 'drill/custom-problems.json',
     routineYear: (person, year) => `routine/${person}/${year}.json`,
     pianoYear: (year) => `piano/records-${year}.json`,
@@ -200,7 +204,9 @@
     kindOf(path) {
       if (path === Layout.routineConfig) return { kind: 'routineConfig' };
       if (path === Layout.pianoSettings) return { kind: 'pianoSettings' };
+      if (path === Layout.pianoAllowance) return { kind: 'pianoAllowance' };
       if (path === Layout.drillSettings) return { kind: 'drillSettings' };
+      if (path === Layout.drillAllowance) return { kind: 'drillAllowance' };
       let m = /^routine\/([\w-]+)\/(\d{4})\.json$/.exec(path);
       if (m) return { kind: 'routineYear', person: m[1], year: +m[2] };
       m = /^piano\/records-(\d{4})\.json$/.exec(path);
@@ -211,6 +217,7 @@
     /** Used by home-drill: classifies all drill/ files plus routine/piano people metadata. */
     drillKindOf(path) {
       if (path === Layout.drillSettings) return { kind: 'drillSettings' };
+      if (path === Layout.drillAllowance) return { kind: 'drillAllowance' };
       if (path === Layout.drillCustomProblems) return { kind: 'drillCustomProblems' };
       if (path === Layout.routineConfig) return { kind: 'routineConfig' };
       if (path === Layout.pianoSettings) return { kind: 'pianoSettings' };
@@ -280,6 +287,16 @@
     parseDrillPrintsYear(text) {
       const j = Layout.json(text);
       return Array.isArray(j.prints) ? j.prints.filter((p) => p && p.id && p.code) : [];
+    },
+    /** allowance state (piano/allowance.json or drill/allowance.json) */
+    parseAllowance(text) {
+      const j = Layout.json(text) || {};
+      return { rules: j.rules || null, weeks: j.weeks || {}, pay: Array.isArray(j.pay) ? j.pay : [] };
+    },
+    formatAllowance(s) {
+      const weeks = Object.keys((s && s.weeks) || {}).sort().map((k) => `${JSON.stringify(k)}: ${JSON.stringify(s.weeks[k])}`);
+      const pay = ((s && s.pay) || []).slice().sort((a, b) => (((a.date || '') + (a.at || '')) < ((b.date || '') + (b.at || '')) ? -1 : 1)).map((x) => JSON.stringify(x));
+      return `{\n"schema": ${SCHEMA},\n"rules": ${JSON.stringify((s && s.rules) || null)},\n"weeks": {\n${weeks.join(',\n')}\n},\n"pay": [\n${pay.join(',\n')}\n]\n}\n`;
     },
   };
 

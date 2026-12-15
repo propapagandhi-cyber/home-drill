@@ -3,9 +3,12 @@
  * Works in the browser (global DrillCore) and in Node (module.exports).
  */
 (function (root, factory) {
-  if (typeof module !== 'undefined' && module.exports) module.exports = factory(require('./config.js'));
-  else root.DrillCore = factory(root.DrillConfig);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (DefaultConfig) {
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = factory(require('./config.js'), require('./calendar.js'));
+  } else {
+    root.DrillCore = factory(root.DrillConfig, root.JPCal);
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (DefaultConfig, JPCal) {
   'use strict';
 
   const pad2 = (n) => String(n).padStart(2, '0');
@@ -13,6 +16,17 @@
   const fromKey = (k) => { const [y, m, d] = String(k).split('-').map(Number); return new Date(y, m - 1, d); };
   const addDays = (k, n) => { const d = fromKey(k); d.setDate(d.getDate() + n); return dkey(d); };
   const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+  const isOff = (k) => {
+    const d = fromKey(k);
+    return JPCal ? JPCal.isOff(d) : (d.getDay() === 0 || d.getDay() === 6);
+  };
+  const sheetsOf = (r) => Math.max(1, Math.round(Number(r && r.sheets) || 1));
+  function subjectInfo(id, cfg) {
+    const list = (cfg && cfg.subjects) || DefaultConfig.subjects || [];
+    return list.find((s) => s.id === id) || null;
+  }
+  const subjectName = (id, cfg) => { const s = subjectInfo(id, cfg); return s ? s.name : (id || 'ドリル'); };
+  const subjectShort = (id, cfg) => { const s = subjectInfo(id, cfg); return s ? (s.short || s.name.slice(0, 1)) : String(id || '').slice(0, 1); };
 
   // ---------- print code & QR payload ----------
   const QR_PREFIX = 'HD1:';
@@ -292,7 +306,7 @@
     const o = opts || {};
     const limit = o.limit || 20;
     return (records || [])
-      .filter((r) => r && !r.deleted)
+      .filter((r) => r && !r.deleted && r.score !== null && r.score !== undefined && r.score !== '')
       .filter((r) => (!o.childId || r.childId === o.childId) && (!o.subject || r.subject === o.subject))
       .slice()
       .sort((a, b) => `${a.date} ${a.savedAt || ''}`.localeCompare(`${b.date} ${b.savedAt || ''}`))
@@ -300,24 +314,245 @@
       .map((r) => ({ id: r.id, date: r.date, score: Number(r.score) || 0, subject: r.subject, grade: r.grade }));
   }
 
+  // ---------- weekly progress & allowance (mirrors piano-log v3.1-v3.5) ----------
+  /** Monday ('YYYY-MM-DD') of the Mon-Sun week containing dateKey. */
+  function mondayOf(k) {
+    const d = fromKey(k);
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    return dkey(d);
+  }
+  /** Monday on or after dateKey. */
+  function mondayFrom(k) {
+    const m = mondayOf(k);
+    return m < k ? addDays(m, 7) : m;
+  }
+  /** First day HomeDrill was in use: settings.since, else earliest active record, else todayKey. */
+  function sinceKey(settings, records, todayKey) {
+    let k = (settings && isDate(settings.since)) ? settings.since : (todayKey || '');
+    for (const r of records || []) {
+      if (r && !r.deleted && isDate(r.date) && (!k || r.date < k)) k = r.date;
+    }
+    return k;
+  }
+  function isSickOn(child, dateKey, opts) {
+    const o = opts || {};
+    const drillSick = (o.drillSick || {})[dateKey];
+    if (Array.isArray(drillSick) && drillSick.includes(child.id)) return true;
+    if (o.usePianoSick !== false) {
+      const pianoSick = (o.pianoSick || {})[dateKey];
+      const pid = child.routineId || child.id;
+      if (Array.isArray(pianoSick) && (pianoSick.includes(pid) || pianoSick.includes(child.id))) return true;
+    }
+    return false;
+  }
+  function goalOn(child, dateKey, opts) {
+    if (isSickOn(child, dateKey, opts)) return 0;
+    const def = (opts && opts.cfg && opts.cfg.defaultChildGoals) || DefaultConfig.defaultChildGoals || { w: 1, h: 1 };
+    const gw = child.goalW !== undefined ? Number(child.goalW) : def.w;
+    const gh = child.goalH !== undefined ? Number(child.goalH) : def.h;
+    return Math.max(0, isOff(dateKey) ? gh : gw);
+  }
+  function sheetsOn(records, childId, dateKey) {
+    let sheets = 0;
+    const subjects = [];
+    for (const r of records || []) {
+      if (!r || r.deleted || r.childId !== childId || r.date !== dateKey) continue;
+      sheets += sheetsOf(r);
+      if (r.subject && !subjects.includes(r.subject)) subjects.push(r.subject);
+    }
+    return { sheets, subjects };
+  }
+  /** Mon-Sun week summary for one child. Days before `since` are skipped. */
+  function weekOf(child, records, monKey, upToDateKey, since, opts) {
+    let goalAll = 0, goalPast = 0, done = 0, sick = 0;
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const dk = addDays(monKey, i);
+      const before = !!since && dk < since;
+      const isSick = !before && isSickOn(child, dk, opts);
+      if (isSick) sick++;
+      const g = before ? 0 : goalOn(child, dk, opts);
+      const dayRec = sheetsOn(records, child.id, dk);
+      goalAll += g;
+      if (!upToDateKey || dk < upToDateKey) goalPast += g;
+      if (!before) done += dayRec.sheets;
+      days.push({ date: dk, off: isOff(dk), sick: isSick, before, goal: g, done: dayRec.sheets, subjects: dayRec.subjects });
+    }
+    return { goalAll, goalPast, done, sick, days };
+  }
+  const weekDone = (w) => (w.goalAll > 0 ? w.done >= w.goalAll : w.done > 0);
+  const weekRest = (w) => w.goalAll === 0 && w.sick > 0 && !w.done;
+
+  function defaultAllowRules(settings, records, todayKey, cfg) {
+    const c = cfg || DefaultConfig;
+    const allowCfg = c.allowance || { defaultYen: [100, 200, 300, 400, 500], usePianoSick: true };
+    const kids = ((settings && settings.children) || []).map((ch) => ch.id);
+    const s = sinceKey(settings, records, todayKey) || todayKey;
+    return {
+      kids,
+      start: mondayFrom(s),
+      yen: (allowCfg.defaultYen || [100, 200, 300, 400, 500]).slice(),
+      kidYen: {},
+      usePianoSick: allowCfg.usePianoSick !== false,
+      updatedAt: 0,
+    };
+  }
+  function yenTableFor(rules, childId) {
+    const custom = rules && rules.kidYen && rules.kidYen[childId];
+    if (Array.isArray(custom) && custom.length) return custom;
+    return (rules && Array.isArray(rules.yen) && rules.yen.length) ? rules.yen : [100, 200, 300, 400, 500];
+  }
+  const yenFor = (table, n) => (n > 0 && table && table.length ? (Number(table[Math.min(n, table.length) - 1]) || 0) : 0);
+
+  /** Applies allowance operation queue on top of base state (mirrors piano-log applyAllow). */
+  function applyAllowOps(base, ops) {
+    const b = base || {};
+    const s = {
+      rules: b.rules ? JSON.parse(JSON.stringify(b.rules)) : null,
+      weeks: b.weeks ? JSON.parse(JSON.stringify(b.weeks)) : {},
+      pay: Array.isArray(b.pay) ? b.pay.slice() : [],
+    };
+    for (const o of ops || []) {
+      if (!o || !o.op) continue;
+      if (o.op === 'rules') {
+        if (!s.rules || (o.rules.updatedAt || 0) >= (s.rules.updatedAt || 0)) s.rules = JSON.parse(JSON.stringify(o.rules));
+      } else if (o.op === 'settle') {
+        if (!s.rules && o.rules) s.rules = JSON.parse(JSON.stringify(o.rules));
+        for (const [mon, byKid] of Object.entries(o.weeks || {})) {
+          const w = s.weeks[mon] = Object.assign({}, s.weeks[mon]);
+          for (const [kid, e] of Object.entries(byKid || {})) if (!w[kid]) w[kid] = e;
+        }
+      } else if (o.op === 'recalc') {
+        s.weeks = JSON.parse(JSON.stringify(o.weeks || {}));
+      } else if (o.op === 'rejudge') {
+        for (const k of Object.keys(s.weeks)) if (k >= o.from) delete s.weeks[k];
+        Object.assign(s.weeks, JSON.parse(JSON.stringify(o.weeks || {})));
+      } else if (o.op === 'pay') {
+        if (o.pay && !s.pay.some((x) => x.id === o.pay.id)) s.pay.push(o.pay);
+      } else if (o.op === 'unpay') {
+        s.pay = s.pay.filter((x) => x.id !== o.id);
+      }
+    }
+    return s;
+  }
+
+  function judgeWeek(child, records, monKey, prevN, rules, since, opts) {
+    const wOpts = Object.assign({}, opts, { usePianoSick: rules ? rules.usePianoSick !== false : true });
+    const w = weekOf(child, records, monKey, addDays(monKey, 7), since, wOpts);
+    if (weekRest(w)) return { ok: false, rest: true, done: 0, goal: 0, n: prevN, yen: 0 };
+    const ok = weekDone(w);
+    const n = ok ? prevN + 1 : 0;
+    const table = yenTableFor(rules, child.id);
+    return { ok, done: w.done, goal: w.goalAll, n, yen: ok ? yenFor(table, n) : 0 };
+  }
+
+  const weekEntry = (e) => (e.rest
+    ? { ok: false, rest: true, done: 0, goal: 0, n: e.n, yen: 0 }
+    : { ok: !!e.ok, done: Number(e.done) || 0, goal: Number(e.goal) || 0, n: Number(e.n) || 0, yen: Number(e.yen) || 0 });
+
+  function allowWeeks(child, records, state, rules, since, todayKey, fresh, opts) {
+    const out = [];
+    if (!child || !rules || !isDate(rules.start) || !isDate(todayKey)) return out;
+    const thisMon = mondayOf(todayKey);
+    const weeksMap = (state && state.weeks) || {};
+    let prevN = 0;
+    for (let k = mondayOf(rules.start); k < thisMon; k = addDays(k, 7)) {
+      const again = fresh === true || (typeof fresh === 'string' && k >= fresh);
+      const saved = !again && weeksMap[k] && weeksMap[k][child.id];
+      const e = saved ? Object.assign({}, saved, { settled: true }) : judgeWeek(child, records, k, prevN, rules, since, opts);
+      e.mon = k;
+      prevN = e.n || 0;
+      out.push(e);
+    }
+    return out;
+  }
+
+  function allowSummary(child, records, state, rules, since, todayKey, opts) {
+    const weeks = allowWeeks(child, records, state, rules, since, todayKey, false, opts);
+    const earned = weeks.reduce((a, e) => a + (Number(e.yen) || 0), 0);
+    const paid = ((state && state.pay) || []).filter((x) => x.person === child.id).reduce((a, x) => a + (Number(x.yen) || 0), 0);
+    const n = weeks.length ? (weeks[weeks.length - 1].n || 0) : 0;
+    const thisMon = mondayOf(todayKey);
+    const wOpts = Object.assign({}, opts, { usePianoSick: rules ? rules.usePianoSick !== false : true });
+    const currentWeek = weekOf(child, records, thisMon, todayKey, since, wOpts);
+    const nextYen = yenFor(yenTableFor(rules, child.id), n + 1);
+    return { weeks, earned, paid, left: earned - paid, n, currentWeek, nextYen, thisMon };
+  }
+
+  function buildSettleOp(settings, records, state, todayKey, opts) {
+    const rules = (state && state.rules) || defaultAllowRules(settings, records, todayKey, opts && opts.cfg);
+    const since = sinceKey(settings, records, todayKey);
+    const add = {};
+    let any = false;
+    for (const kidId of rules.kids || []) {
+      const ch = (settings.children || []).find((c) => c.id === kidId);
+      if (!ch) continue;
+      for (const e of allowWeeks(ch, records, state, rules, since, todayKey, false, opts)) {
+        if (e.settled) continue;
+        (add[e.mon] = add[e.mon] || {})[kidId] = weekEntry(e);
+        any = true;
+      }
+    }
+    if (!any) return null;
+    return state && state.rules ? { op: 'settle', weeks: add } : { op: 'settle', weeks: add, rules };
+  }
+
+  function recalcWeeks(settings, records, state, todayKey, fromMon, opts) {
+    const rules = (state && state.rules) || defaultAllowRules(settings, records, todayKey, opts && opts.cfg);
+    const since = sinceKey(settings, records, todayKey);
+    const weeks = {};
+    for (const kidId of rules.kids || []) {
+      const ch = (settings.children || []).find((c) => c.id === kidId);
+      if (!ch) continue;
+      for (const e of allowWeeks(ch, records, state, rules, since, todayKey, fromMon || true, opts)) {
+        if (!fromMon || e.mon >= fromMon) (weeks[e.mon] = weeks[e.mon] || {})[kidId] = weekEntry(e);
+      }
+    }
+    return weeks;
+  }
+
+  /** Study streak (consecutive days with >= 1 sheet; sick days neither count nor break the streak). */
+  function studyStreak(records, child, todayKey, opts) {
+    const doneDays = new Set((records || []).filter((r) => r && !r.deleted && r.childId === child.id).map((r) => r.date));
+    let cur = todayKey;
+    let n = 0;
+    if (!doneDays.has(cur)) cur = addDays(cur, -1);
+    for (let i = 0; i < 400; i++, cur = addDays(cur, -1)) {
+      if (doneDays.has(cur)) n++;
+      else if (!isSickOn(child, cur, opts)) break;
+    }
+    return n;
+  }
+
   // ---------- settings & merging ----------
   function normalizeChild(ch, idx) {
+    const def = DefaultConfig.defaultChildGoals || { w: 1, h: 1 };
+    const gw = ch && ch.goalW !== undefined && ch.goalW !== '' ? Math.max(0, Math.min(20, Math.round(Number(ch.goalW)))) : def.w;
+    const gh = ch && ch.goalH !== undefined && ch.goalH !== '' ? Math.max(0, Math.min(20, Math.round(Number(ch.goalH)))) : def.h;
     return {
-      id: String(ch.id || `c${idx + 1}`),
-      name: String(ch.name || `子ども${idx + 1}`),
-      grade: Number(ch.grade) || 1,
-      color: Number(ch.color) || (idx % 5),
-      routineId: String(ch.routineId || ch.id || ''),
+      id: String((ch && ch.id) || `c${idx + 1}`),
+      name: String((ch && ch.name) || `子ども${idx + 1}`),
+      grade: Number(ch && ch.grade) || 1,
+      color: Number(ch && ch.color) || (idx % 5),
+      routineId: String((ch && (ch.routineId || ch.id)) || ''),
+      goalW: Number.isFinite(gw) ? gw : def.w,
+      goalH: Number.isFinite(gh) ? gh : def.h,
     };
   }
 
   function normalizeSettings(raw, cfg) {
     const c = cfg || DefaultConfig;
     const base = raw && Array.isArray(raw.children) && raw.children.length ? raw.children : c.defaultChildren;
+    const rawSick = (raw && raw.sick && typeof raw.sick === 'object') ? raw.sick : {};
+    const sick = {};
+    for (const [dk, ids] of Object.entries(rawSick)) {
+      if (isDate(dk) && Array.isArray(ids) && ids.length) sick[dk] = [...new Set(ids.map(String))];
+    }
     return {
       schema: 1,
       updatedAt: Number(raw && raw.updatedAt) || 0,
       since: isDate(raw && raw.since) ? raw.since : '',
+      sick,
       children: base.map(normalizeChild),
     };
   }
@@ -354,10 +589,12 @@
   }
 
   return {
-    pad2, dkey, fromKey, addDays, isDate,
+    pad2, dkey, fromKey, addDays, isDate, isOff, sheetsOf, subjectName, subjectShort,
     QR_PREFIX, generatePrintCode, encodePrintPayload, parsePrintPayload,
     mergeProblemCatalog, filterProblems, listUnits, parsePrompt,
     selectProblems, selectProblemsWithMeta, tierForWrongCount, computeScore, applyGrading, progressStats, scoreSeries,
+    mondayOf, mondayFrom, sinceKey, isSickOn, goalOn, sheetsOn, weekOf, weekDone, weekRest,
+    defaultAllowRules, yenTableFor, yenFor, applyAllowOps, judgeWeek, allowWeeks, allowSummary, buildSettleOp, recalcWeeks, studyStreak,
     normalizeChild, normalizeSettings, mergeById, mergeProgressItems, validateCustomProblem,
   };
 });

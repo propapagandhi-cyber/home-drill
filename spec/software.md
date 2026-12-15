@@ -1,7 +1,7 @@
 ---
 title: Software Spec
 status: confirmed
-updated: 2026-12-12
+updated: 2026-12-15
 owner: Ken
 ---
 
@@ -16,7 +16,8 @@ owner: Ken
 ```
 UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプリント・Canvas赤丸採点・グラフ描画
    │
-ロジック層   core.js                           出題選定・復習間隔更新・QR文字列解析・集計・Routine集計互換（DOM不使用）
+ロジック層   core.js                           出題選定・復習間隔更新・QR文字列解析・集計・お小遣い計算（DOM不使用）
+             calendar.js                       日本の祝日判定（Routine・piano-log と同一ロジック、平日/休日目標切替用）
              qr.js                             依存なしの純JS QRコード行列＆SVG生成（DOM不使用）
              vendor/jsQR.js                    同梱の純JS QRデコーダ（Apache-2.0、iPad Safari 向けオフライン読取用）
              kanji-data.js                     配当漢字マスターデータ（小1:80字、小3:200字）
@@ -33,8 +34,9 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
 | キー | 既定値 | 意味 |
 |---|---|---|
 | `appName` | `おうちドリル` | 画面タイトル |
-| `defaultChildren` | `[{ id:'p2', name:'長男', grade:3, color:1, routineId:'p2' }, { id:'p3', name:'次男', grade:1, color:2, routineId:'p3' }]` | 未接続時の初期子ども（実名は入れない） |
-| `subjects` | `[{ id:'kanji', name:'漢字' }, { id:'math', name:'算数' }]` | 教科一覧（v1 の内蔵問題は `kanji`） |
+| `defaultChildren` | `[{ id:'p2', name:'長男', grade:3, color:1, routineId:'p2', goalW:1, goalH:1 }, { id:'p3', name:'次男', grade:1, color:2, routineId:'p3', goalW:1, goalH:1 }]` | 未接続時の初期子ども（実名は入れない。`goalW`/`goalH` は平日/休日の目標枚数） |
+| `subjects` | `[{ id:'kanji', name:'漢字', short:'漢' }, { id:'math', name:'算数', short:'算' }, { id:'japanese', name:'国語', short:'国' }, { id:'science', name:'理科', short:'理' }, { id:'social', name:'社会', short:'社' }, { id:'english', name:'英語', short:'英' }]` | 教科一覧（v1 の内蔵プリント問題は `kanji`、かんたん記録は全教科対応） |
+| `allowance` | `{ defaultYen:[100,200,300,400,500], maxSteps:12, parentPass:'123', usePianoSick:true }` | お小遣いの既定金額テーブル・上限・大人画面の簡易パスワード・ピアノ体調不良日連動の既定値 |
 | `grades` | `[1, 3]` | 初期対応学年（カスタム問題で他学年も許容） |
 | `defaultQuestionCount` | `10` | 既定問題数 |
 | `minQuestionCount` / `maxQuestionCount` | `5` / `20` | 問題数の選択範囲 |
@@ -54,8 +56,9 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
 
 | パス | 中身 | `Routine` が読むか |
 |---|---|---|
-| `drill/settings.json` | 子ども設定・利用開始日 `since` | 読む |
-| `drill/records-<年>.json` | 採点済みプリントの記録（1 枚 1 行） | 読む |
+| `drill/settings.json` | 子ども設定（平日/休日目標枚数含む）・体調不良日 `sick`・利用開始日 `since` | 読む |
+| `drill/records-<年>.json` | 採点済みプリント・かんたん記録（1 件 1 行、`subject`/`sheets` を含む） | 読む |
+| `drill/allowance.json` | ドリルのお小遣いルール・確定済み週結果・支払い履歴（`piano/allowance.json` と互換） | 読む（残金表示のみ） |
 | `drill/prints-<年>.json` | 印刷履歴（QR 復元・履歴選択用、1 枚 1 行） | 読まない |
 | `drill/progress-<childId>.json` | 子どもごとの問題別進捗（復習スケジュール） | 読まない |
 | `drill/custom-problems.json` | 親が追加・編集したカスタム問題 | 読まない |
@@ -68,9 +71,10 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
  "schema": 1,
  "updatedAt": 1734000000000,
  "since": "2026-12-12",
+ "sick": { "2026-12-14": ["p2"] },
  "children": [
-  { "id": "p2", "name": "長男", "grade": 3, "color": 1, "routineId": "p2" },
-  { "id": "p3", "name": "次男", "grade": 1, "color": 2, "routineId": "p3" }
+  { "id": "p2", "name": "長男", "grade": 3, "color": 1, "routineId": "p2", "goalW": 1, "goalH": 1 },
+  { "id": "p3", "name": "次男", "grade": 1, "color": 2, "routineId": "p3", "goalW": 1, "goalH": 1 }
  ]
 }
 ```
@@ -88,7 +92,26 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
 ```
 
 - `imagePath` は写真なしで採点した場合 `""`。
+- かんたん記録（印刷なし）は `mode: "quick"`, `sheets: <1以上の整数>`, `score: null`（または任意点数）, `printId: ""`, `printCode: ""`, `results: {}` とする。枚数集計は `sheets || 1` を使う。
 - 削除は論理削除（`deleted: true` ＋ `savedAt` 更新）またはマージ時の `savedAt` 後勝ち。
+
+### 2b. `drill/allowance.json`（お小遣い・`piano/allowance.json` と同一スキーマ）
+
+```json
+{
+"schema": 1,
+"rules": { "kids": ["p2", "p3"], "start": "2026-12-14", "yen": [100, 200, 300, 400, 500], "kidYen": {}, "usePianoSick": true, "updatedAt": 1734000000000 },
+"weeks": {
+"2026-12-14": { "p2": { "ok": true, "done": 7, "goal": 7, "n": 1, "yen": 100 } }
+},
+"pay": [
+{ "id": "pay_1", "date": "2026-12-21", "person": "p2", "yen": 100, "at": "2026-12-21T09:00:00.000Z" }
+]
+}
+```
+
+- `rules.kidYen`（任意）：子ども ID ごとの金額テーブル上書き（空なら共通 `rules.yen` を使用）。
+- `rules.usePianoSick`（既定 `true`）：`piano/settings.json` の `sick`（体調不良日）を自動でドリル目標 0 に連動する。
 
 ### 3. `drill/prints-<年>.json`
 
@@ -246,14 +269,40 @@ UI 層        index.html / style.css / app.js   4タブ画面・A4縦書きプ�
   2. `pull()` は画像ファイルを一括ダウンロードせず、要求した画像だけ `loadImage()` で取得する
   3. `writeBase64` → `blobBase64` の往復でバイナリ JPEG データが 1 バイトも壊れない
 
-### 8. `Routine`（習慣きろく）との自動集計連携（`Routine` v1.5 側）
+### 8. `Routine`（習慣きろく）との自動集計・お小遣い参照連携（`Routine` v1.5〜v1.6 側）
 
 - **satisfies**: R-13
 - **仕様**:
-  - `GHStore.Layout` に `drillSettings`（`drill/settings.json`）と `drillYear`（`drill/records-<年>.json`）を追加（既存 4 種は不変）。`drill/images/` 等は `Routine` の `kindOf()` 対象外として無視する。
-  - `Routine` の項目タイプに `drill`（`ドリル（自動）`、`goalCount`: 1 日の目標枚数、既定 1、`subject`: 任意フィルタ）を追加し、人設定に `drillId` を追加。
-  - 対象日に採点済みプリントが `goalCount` 枚以上なら自動で `done`（値: 例 `1枚（90点）`）、過去日で未達なら `fail`、今日で未達なら未入力（途中）。ピアノ自動集計と同じルール（利用開始日 `since` 以前や手動記録との共存）。
+  - `GHStore.Layout` に `drillSettings`（`drill/settings.json`）、`drillYear`（`drill/records-<年>.json`）、`drillAllowance`（`drill/allowance.json`）、`pianoAllowance`（`piano/allowance.json`）を定義する。`drill/images/` 等は `Routine` の `kindOf()` 対象外として無視する。
+  - `Routine` の項目タイプ `drill`（`ドリル（自動）`、`goalCount`: 1 日の目標枚数、既定 1、`subject`: 任意フィルタ）は、対象日の採点・かんたん記録から枚数（`sheets || 1` 合算）・実施科目一覧・最高点を自動集計し、値表示に科目名を含める（例：`1枚（漢字・90点）`、`2枚（漢字・算数）`）。
+  - `Routine` は `piano/allowance.json` と `drill/allowance.json` を読み取り専用で参照し、対象の子どもの日画面にピアノ＋ドリルの合算残金・連続達成週数を表示する。
 - **Acceptance**:
-  1. `HomeDrill` が `drill/records-2026.json` に書いた記録を `Routine` の `sync.pull()` が読み込み、該当する子どもの `drill` 項目を自動で `done` に判定する
+  1. `HomeDrill` が `drill/records-2026.json` に書いた記録（採点プリント／かんたん記録）を `Routine` の `sync.pull()` が読み込み、該当する子どもの `drill` 項目を自動で `done`・科目つき表示にする
   2. `Routine` は `drill/images/...` を読み込まない
   3. 既存の `piano`・`time`・`choice` の動作とテストが一切壊れない
+
+### 9. かんたん記録（印刷なし・科目登録）（`core.js`, `app.js`, `sync.js`）
+
+- **satisfies**: R-13, R-14
+- **仕様**:
+  - 「採点する」タブに「かんたん記録（印刷なし・市販ドリル等）」フォームを備え、子ども・学習日（既定今日）・教科（既定 `kanji`＝漢字、他教科も選択可）・枚数（1〜10、既定 1）・任意点数・任意ひとことを 1 画面で保存できる。
+  - 保存先は通常の採点記録と同じ `drill/records-<年>.json`（`mode: "quick"`, `sheets`, `score: null | number`）。進捗マップ（漢字復習スケジュール）は変更しないが、アルバム・週集計・お小遣い・`Routine` 自動集計のすべてに即時反映される。
+- **Acceptance**:
+  1. かんたん記録で `subject: "kanji", sheets: 2` を保存すると、対象日の枚数が 2 枚・科目に `漢字` が含まれる
+  2. 既存プリント採点（`sheets` 未指定）は 1 枚として集計される
+
+### 10. お小遣い（週目標達成で連続増額・子ども別設定）（`core.js`, `calendar.js`, `sync.js`, `app.js`）
+
+- **satisfies**: R-11, R-13
+- **仕様**:
+  - `piano-log` v3.1〜v3.5 と同一方式の週次お小遣いを `drill/allowance.json` で管理する。
+  - **目標枚数（子ども別）**：子どもごとに平日目標 `goalW`・休日（土日祝、`calendar.js`）目標 `goalH` を設定（既定 各 1 枚）。体調不良日（`drill/settings.json` の `sick`、および `usePianoSick: true` 時は `piano/settings.json` の `sick` も合算）は目標 0 枚。
+  - **週判定（月〜日）**：`since` 以降の日の目標合計 `goalAll` に対し、その週の枚数合計 `done >= goalAll`（`goalAll === 0` の場合は `done > 0`）で達成。週全体が体調不良で目標 0 かつ 0 枚の場合は `rest`（0 円だが連続達成週数 `n` を維持）。
+  - **連続増額と子ども別金額**：達成すると `n = prevN + 1`、金額テーブル（子ども別 `rules.kidYen[childId]` が設定されていればそれ、なければ共通 `rules.yen`、既定 `[100, 200, 300, 400, 500]`）の `n` 週目（上限超えは末尾）を獲得。未達なら `0 円`・`n = 0`。
+  - **自動確定と修正**：クラウド同期成功後、終了した過去週を自動確定（`settle`）。確定済み週の記録追加・削除や体調不良日変更時はその週以降を再判定（`rejudge`）。
+  - **画面と大人ロック**：アルバム・成績タブに「お小遣い」パネル（残金・連続達成週数・今週の進捗・履歴）を表示。パスワード `123`（`config.js` の `allowance.parentPass`）の大人画面で「渡した（支払い登録・取消）」「ルール編集（対象子ども・開始週・共通金額・子ども別金額・ピアノ体調不良連動・ドリル体調不良日）」「最初から計算し直す」を行える。
+- **Acceptance**:
+  1. 月〜日の週目標（例：平日1枚・休日1枚＝計7枚）を達成すると 1 週目 100 円、2 週連続で 200 円、未達で 0 円・連続リセットになる
+  2. 子ども別の目標枚数（例：長男 平日1/休日2、次男 平日1/休日1）と子ども別の金額テーブル（`kidYen`）がそれぞれ独立に計算される
+  3. 体調不良日（`drill.sick` または `usePianoSick: true` 時の `piano.sick`）はその日の目標が 0 になり、全休週は `rest` として連続週数が維持される
+  4. 支払い（`pay`）・取消（`unpay`）・確定（`settle`）・再判定（`rejudge`）・再計算（`recalc`）が操作キュー（`applyAllowOps`）経由で安全にマージされる
