@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.11（2026-12-19）';
+  const VERSION = '1.12（2026-12-19）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -111,6 +111,8 @@
   };
   let currentSheet = null; // { id, code, date, childId, subject, grade, mode, unit, problemIds, problems, payload }
   let printHistoryOpen = false;
+  let showAllPrintHistory = false;
+  let showAllGradeHistory = false;
 
   // Grading session state
   let gradeSession = null;
@@ -1572,9 +1574,10 @@
 
     const recProblems = Object.keys(rec.results || {}).map((id) => problemById(id)).filter(Boolean);
     const missed = Object.entries(rec.results || {}).filter(([, ok]) => !ok).map(([id]) => problemById(id)).filter(Boolean);
-    if (recProblems.length) {
+    const linkedPrint = K.printFromRecord(rec, prints);
+    if (recProblems.length || linkedPrint) {
       panel.append(h('div', { class: 'row', style: { 'margin-bottom': '10px' } }, [
-        h('button', {
+        recProblems.length ? h('button', {
           type: 'button',
           class: 'btn btn-primary btn-sm',
           text: missed.length ? `こたえ・書き順を見る（まちがえた ${missed.length}問）` : 'こたえ・書き順を見る（子ども用）',
@@ -1584,7 +1587,13 @@
             initialFilter: missed.length ? 'wrong' : 'all',
             title: `${ch ? ch.name : ''} のこたえ・かきじゅん`,
           }),
-        }),
+        }) : null,
+        linkedPrint ? h('button', {
+          type: 'button',
+          class: 'btn btn-sm',
+          text: 'プリントを見る・再印刷',
+          onclick: () => openPrintViewerModal(linkedPrint),
+        }) : null,
       ]));
     }
 
@@ -2206,17 +2215,14 @@
     }
   }
 
-  // ---------- Render: A4 Print Sheet Preview ----------
-  function renderPrintHost() {
-    const host = $('print-host');
-    host.textContent = '';
-    host.classList.toggle('hidden-screen', view !== 'print');
-    if (!currentSheet) return;
-
-    const ch = settings.children.find((c) => c.id === currentSheet.childId) || child();
-    const total = currentSheet.problems.length;
-    const isTrace = currentSheet.mode === 'trace';
-    const isGrade1 = Number(currentSheet.grade) === 1;
+  // ---------- Render: A4 Print Sheet Builder & Viewer Modal (v1.12) ----------
+  function buildPrintSheetElement(sheet, opts) {
+    const o = opts || {};
+    const showName = o.showName !== undefined ? o.showName : printOpts.showName;
+    const ch = settings.children.find((c) => c.id === sheet.childId) || child();
+    const total = sheet.problems.length;
+    const isTrace = sheet.mode === 'trace';
+    const isGrade1 = Number(sheet.grade) === 1;
 
     // Layout decision:
     // - Test mode <= 10 questions: 1 row x up to 10 cols + 60-cell (12x5) bottom practice grid
@@ -2225,24 +2231,24 @@
     const rowCount = useSingleRow ? 1 : (total <= 5 ? 1 : 2);
     const perRow = Math.ceil(total / rowCount);
     const rows = [];
-    for (let r = 0; r < rowCount; r++) rows.push(currentSheet.problems.slice(r * perRow, (r + 1) * perRow));
+    for (let r = 0; r < rowCount; r++) rows.push(sheet.problems.slice(r * perRow, (r + 1) * perRow));
 
     const layoutClass = rowCount === 2 ? ' layout-2row' : '';
     const denseClass = (!useSingleRow && perRow >= 8) ? ' dense-hi' : '';
     const modeClass = isTrace ? ' mode-trace' : '';
-    const subjObj = C.subjects.find((s) => s.id === currentSheet.subject);
-    const titleText = isGrade1 && currentSheet.subject === 'kanji'
+    const subjObj = C.subjects.find((s) => s.id === sheet.subject);
+    const titleText = isGrade1 && sheet.subject === 'kanji'
       ? '小学1年生 かんじプリント'
-      : `小学${currentSheet.grade}年生 ${subjObj ? subjObj.name : currentSheet.subject}プリント`;
+      : `小学${sheet.grade}年生 ${subjObj ? subjObj.name : sheet.subject}プリント`;
 
     const qrWrap = h('div', { class: 'sheet-qr-svg' });
     try {
-      qrWrap.append(svgElementFromMarkup(QRCodeGen.toSvg(currentSheet.payload, { quiet: 3 })));
+      qrWrap.append(svgElementFromMarkup(QRCodeGen.toSvg(sheet.payload, { quiet: 3 })));
     } catch (e) {
-      qrWrap.textContent = currentSheet.code;
+      qrWrap.textContent = sheet.code;
     }
 
-    const printNoStr = K.formatPrintNo(currentSheet.printNo, C);
+    const printNoStr = K.formatPrintNo(sheet.printNo, C);
 
     const header = h('div', { class: 'sheet-header' }, [
       h('div', { class: 'sheet-meta' }, [
@@ -2250,11 +2256,11 @@
           h('h2', { class: 'sheet-title', text: titleText }),
           printNoStr ? h('span', { class: 'sheet-no-tag', text: printNoStr }) : null,
           h('span', { class: 'sheet-mode-tag', text: isTrace ? 'なぞり書き（お手本つき）' : 'かきとりテスト' }),
-          currentSheet.unit ? h('span', { class: 'sheet-sub', text: `単元：${currentSheet.unit}` }) : null,
+          sheet.unit ? h('span', { class: 'sheet-sub', text: `単元：${sheet.unit}` }) : null,
         ]),
         h('div', { class: 'sheet-fields' }, [
           h('span', { class: 'sheet-date', text: '　　　年　　月　　日' }),
-          h('span', { class: 'sheet-name', text: printOpts.showName ? `なまえ： ${ch.name}` : 'なまえ：' }),
+          h('span', { class: 'sheet-name', text: showName ? `なまえ： ${ch.name}` : 'なまえ：' }),
         ]),
       ]),
       h('div', { class: 'sheet-score-box' }, [
@@ -2263,7 +2269,7 @@
       ]),
       h('div', { class: 'sheet-qr-box' }, [
         qrWrap,
-        h('span', { class: 'sheet-print-id', text: `ID: ${currentSheet.code}` }),
+        h('span', { class: 'sheet-print-id', text: `ID: ${sheet.code}` }),
       ]),
     ]);
 
@@ -2329,17 +2335,186 @@
     }
 
     const footer = h('div', { class: 'sheet-footer' }, [
-      h('span', { text: `${C.appName}　対象: ${ch.name}　作成日: ${currentSheet.date}　全${total}問` }),
-      h('span', { text: `${printNoStr ? `${printNoStr}　` : ''}プリントID: ${currentSheet.code}` }),
+      h('span', { text: `${C.appName}　対象: ${ch.name}　作成日: ${sheet.date}　全${total}問` }),
+      h('span', { text: `${printNoStr ? `${printNoStr}　` : ''}プリントID: ${sheet.code}` }),
     ]);
 
-    const sheetEl = h('article', { class: `print-sheet${modeClass}${layoutClass}${denseClass}` }, [
+    return h('article', { class: `print-sheet${modeClass}${layoutClass}${denseClass}` }, [
       header,
       body,
       practiceSection,
       footer,
     ]);
-    host.append(h('div', { class: 'print-preview-wrap' }, [sheetEl]));
+  }
+
+  function renderPrintHost() {
+    const host = $('print-host');
+    host.textContent = '';
+    host.classList.toggle('hidden-screen', view !== 'print');
+    if (!currentSheet) return;
+    host.append(h('div', { class: 'print-preview-wrap' }, [buildPrintSheetElement(currentSheet, { showName: printOpts.showName })]));
+  }
+
+  /** Opens a modal to view any past print (scaled A4 sheet or mobile-friendly Q&A list) without triggering printing. */
+  function openPrintViewerModal(p) {
+    stopKidAnim();
+    const sheet = K.buildSheetFromPrint(p, allProblems());
+    if (!sheet) { toast('このプリントの問題データが見つかりませんでした'); return; }
+
+    const ch = settings.children.find((c) => c.id === sheet.childId);
+    const subj = K.subjectName(sheet.subject, C);
+    const pNoStr = K.formatPrintNo(sheet.printNo, C);
+    const activeRecs = K.findActivePrintRecords(records, p.code, p.id)
+      .slice()
+      .sort((a, b) => `${b.date || ''} ${b.savedAt || ''}`.localeCompare(`${a.date || ''} ${a.savedAt || ''}`));
+    const gradedRec = activeRecs[0] || (p.gradedRecordId ? records.find((r) => r && !r.deleted && r.id === p.gradedRecordId) : null);
+    const graded = K.isPrintGraded(p, records);
+
+    let modeTab = 'sheet'; // 'sheet' | 'list'
+    let zoomed = false;
+    let showAnswers = true;
+
+    const panel = $('modal-panel');
+    const drawModal = () => {
+      panel.textContent = '';
+      const statusBadge = graded
+        ? h('span', { class: 'badge badge-ok', text: gradedRec && gradedRec.score !== null && gradedRec.score !== undefined ? `採点済み（${gradedRec.score}点）` : '採点済み' })
+        : h('span', { class: 'badge badge-warn', text: '未採点' });
+
+      const header = h('div', { class: 'row-between', style: { 'margin-bottom': '8px' } }, [
+        h('div', {}, [
+          h('strong', { text: `${sheet.date}　${ch ? ch.name : sheet.childId}（${subj}${pNoStr ? ` ${pNoStr}` : ''}・小${sheet.grade}・${sheet.problems.length}問）` }),
+          h('div', { class: 'row', style: { 'margin-top': '4px' } }, [
+            statusBadge,
+            h('span', { class: 'muted', text: `ID: ${sheet.code}　${sheet.mode === 'trace' ? 'なぞり書き' : 'かきとりテスト'}${sheet.unit ? ' / ' + sheet.unit : ''}` }),
+          ]),
+        ]),
+        h('button', { type: 'button', class: 'btn btn-sm', text: '閉じる', onclick: closeModal }),
+      ]);
+
+      const controls = h('div', { class: 'row-between', style: { 'margin-bottom': '10px' } }, [
+        h('div', { class: 'row' }, [
+          h('button', {
+            type: 'button',
+            class: `btn btn-sm${modeTab === 'sheet' ? ' btn-primary' : ''}`,
+            text: 'A4 プリント',
+            onclick: () => { modeTab = 'sheet'; drawModal(); },
+          }),
+          h('button', {
+            type: 'button',
+            class: `btn btn-sm${modeTab === 'list' ? ' btn-primary' : ''}`,
+            text: '問題・こたえ一覧',
+            onclick: () => { modeTab = 'list'; drawModal(); },
+          }),
+        ]),
+        modeTab === 'sheet'
+          ? h('button', {
+            type: 'button',
+            class: 'btn btn-sm',
+            text: zoomed ? '全体表示に戻す' : '原寸で拡大',
+            onclick: () => { zoomed = !zoomed; drawModal(); },
+          })
+          : h('label', { class: 'row', style: { 'font-size': '13px', cursor: 'pointer', 'font-weight': '600' } }, [
+            h('input', {
+              type: 'checkbox',
+              checked: showAnswers,
+              onchange: (e) => { showAnswers = e.target.checked; drawModal(); },
+            }),
+            h('span', { text: 'こたえを表示する' }),
+          ]),
+      ]);
+
+      let contentNode;
+      let scaleTarget = null;
+      if (modeTab === 'sheet') {
+        const sheetEl = buildPrintSheetElement(sheet, { showName: printOpts.showName });
+        const scaleBox = h('div', { class: 'sheet-scale-box' }, [sheetEl]);
+        const stage = h('div', { class: `sheet-viewer-stage${zoomed ? ' is-zoomed' : ''}` }, [scaleBox]);
+        contentNode = stage;
+        scaleTarget = { stage, scaleBox, sheetEl };
+      } else {
+        const resMap = (gradedRec && gradedRec.results) || {};
+        contentNode = h('div', { class: 'pv-q-list' }, sheet.problems.map((pr, idx) => {
+          const hasRes = Object.prototype.hasOwnProperty.call(resMap, pr.id);
+          const ok = hasRes ? !!resMap[pr.id] : null;
+          const segs = K.parsePrompt(pr.prompt);
+          return h('div', { class: `pv-q-item${ok === false ? ' is-wrong' : ''}` }, [
+            h('span', { class: 'pv-q-num', text: `(${idx + 1})` }),
+            h('div', { class: 'pv-q-body' }, [
+              h('div', { class: 'pv-q-prompt' }, segs.map((s) =>
+                s.target ? h('span', { class: 'hi', text: s.text }) : document.createTextNode(s.text),
+              )),
+              showAnswers && pr.tip ? h('div', { class: 'ans-tip', text: `ポイント：${pr.tip}` }) : null,
+            ]),
+            showAnswers ? h('div', { class: 'pv-q-ans', text: pr.answer }) : null,
+            hasRes ? h('span', { class: `badge ${ok ? 'badge-ok' : 'badge-bad'}`, text: ok ? '〇' : '✕' }) : null,
+          ]);
+        }));
+      }
+
+      const footerActions = h('div', { class: 'row', style: { 'margin-top': '12px' } }, [
+        h('button', {
+          type: 'button',
+          class: 'btn btn-primary btn-sm',
+          text: 'A4 再印刷する',
+          onclick: () => {
+            closeModal();
+            reprintPrintRecord(p, { autoPrint: true });
+          },
+        }),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-sm',
+          text: 'こたえ・書き順を見る',
+          onclick: () => openKidAnswerViewer({
+            problems: sheet.problems,
+            results: (gradedRec && gradedRec.results) || {},
+            initialFilter: (gradedRec && Object.values(gradedRec.results || {}).includes(false)) ? 'wrong' : 'all',
+            title: `${ch ? ch.name : ''} のこたえ・かきじゅん`,
+          }),
+        }),
+        gradedRec
+          ? h('button', {
+            type: 'button',
+            class: 'btn btn-sm',
+            text: '採点記録を見る',
+            onclick: () => openRecordModal(gradedRec),
+          })
+          : h('button', {
+            type: 'button',
+            class: 'btn btn-sm',
+            text: 'このプリントを採点する',
+            onclick: () => {
+              closeModal();
+              openGradeFromPrint(p);
+            },
+          }),
+      ]);
+
+      panel.append(header, controls, contentNode, footerActions);
+
+      if (scaleTarget) {
+        requestAnimationFrame(() => {
+          const { stage, scaleBox, sheetEl } = scaleTarget;
+          const sheetW = sheetEl.offsetWidth || 794;
+          const sheetH = sheetEl.offsetHeight || 1123;
+          if (zoomed) {
+            sheetEl.style.transform = '';
+            scaleBox.style.width = `${sheetW}px`;
+            scaleBox.style.height = `${sheetH}px`;
+          } else {
+            const availW = Math.max(220, stage.clientWidth - 22);
+            const scale = Math.min(1, availW / sheetW);
+            sheetEl.style.transform = `scale(${scale})`;
+            scaleBox.style.width = `${Math.round(sheetW * scale)}px`;
+            scaleBox.style.height = `${Math.round(sheetH * scale)}px`;
+          }
+        });
+      }
+    };
+
+    $('modal').hidden = false;
+    drawModal();
   }
 
   // ---------- Render: Tab 1 (Print Creator) ----------
@@ -2512,16 +2687,17 @@
       ]);
     }
 
-    const childRecent = K.activePrints(prints, { childId: ch.id, limit: C.recentPrintsLimit });
-    const ungradedRecentCount = childRecent.filter((p) => !K.isPrintGraded(p, records)).length;
-    const recentDetails = childRecent.length
+    const allChildPrints = K.activePrints(prints, { childId: ch.id });
+    const childRecent = showAllPrintHistory ? allChildPrints : allChildPrints.slice(0, C.recentPrintsLimit);
+    const ungradedRecentCount = allChildPrints.filter((p) => !K.isPrintGraded(p, records)).length;
+    const recentDetails = allChildPrints.length
       ? h('details', {
         class: 'recent-prints-details',
         open: printHistoryOpen,
         ontoggle: (e) => { printHistoryOpen = e.target.open; },
       }, [
         h('summary', {
-          text: `${ch.name} の最近の印刷プリントを再印刷・取り消す（${childRecent.length}件${ungradedRecentCount ? `・うち未採点 ${ungradedRecentCount}件` : ''}）`,
+          text: `${ch.name} の過去の印刷プリントを見る・再印刷・取り消す（${allChildPrints.length}件${ungradedRecentCount ? `・うち未採点 ${ungradedRecentCount}件` : ''}）`,
         }),
         h('div', { class: 'recent-prints-list' }, childRecent.map((p) => {
           const graded = K.isPrintGraded(p, records);
@@ -2544,7 +2720,7 @@
             h('button', {
               type: 'button',
               class: 'recent-item-main',
-              onclick: () => reprintPrintRecord(p, { autoPrint: false }),
+              onclick: () => openPrintViewerModal(p),
             }, [
               h('div', {}, [
                 h('strong', { text: `${p.date}　${subj}${pNoStr ? ` ${pNoStr}` : ''}（小${p.grade}・${p.problemIds.length}問）` }),
@@ -2558,6 +2734,12 @@
             h('div', { class: 'recent-item-actions' }, [
               h('button', {
                 type: 'button',
+                class: 'btn btn-sm',
+                text: '見る',
+                onclick: () => openPrintViewerModal(p),
+              }),
+              h('button', {
+                type: 'button',
                 class: `btn btn-sm${!graded ? ' btn-primary' : ''}`,
                 text: '再印刷',
                 onclick: () => reprintPrintRecord(p, { autoPrint: true }),
@@ -2566,6 +2748,14 @@
             ]),
           ]);
         })),
+        allChildPrints.length > C.recentPrintsLimit ? h('div', { class: 'row', style: { 'margin-top': '8px' } }, [
+          h('button', {
+            type: 'button',
+            class: 'btn btn-sm',
+            text: showAllPrintHistory ? `最新 ${C.recentPrintsLimit}件だけ表示` : `すべて表示（全 ${allChildPrints.length}件）`,
+            onclick: () => { showAllPrintHistory = !showAllPrintHistory; renderMain(); },
+          }),
+        ]) : null,
       ])
       : null;
 
@@ -2651,7 +2841,8 @@
     // Print selector card (when no session open, or collapsible switch)
     if (!gradeSession) {
       const codeInput = h('input', { type: 'text', placeholder: 'プリントID（例：A7K3）またはQR文字列', style: { flex: '1', 'min-width': '180px' } });
-      const recent = K.activePrints(prints, { limit: C.recentPrintsLimit });
+      const allRecent = K.activePrints(prints);
+      const recent = showAllGradeHistory ? allRecent : allRecent.slice(0, C.recentPrintsLimit);
 
       root.append(h('section', { class: 'card' }, [
         h('h2', { text: '採点するプリントを選ぶ' }),
@@ -2660,7 +2851,7 @@
           codeInput,
           h('button', { type: 'button', class: 'btn', text: '呼び出す', onclick: () => lookupPrintByInput(codeInput.value) }),
         ]),
-        h('h3', { text: '最近の印刷プリント（タップで採点・右ボタンで再印刷）' }),
+        h('h3', { text: '最近の印刷プリント（タップで採点・右ボタンで閲覧／再印刷）' }),
         recent.length
           ? h('div', { class: 'recent-prints-list' }, recent.map((p) => {
             const ch = settings.children.find((c) => c.id === p.childId);
@@ -2695,6 +2886,12 @@
                 h('button', {
                   type: 'button',
                   class: 'btn btn-sm',
+                  text: '見る',
+                  onclick: () => openPrintViewerModal(p),
+                }),
+                h('button', {
+                  type: 'button',
+                  class: 'btn btn-sm',
                   text: '再印刷',
                   onclick: () => reprintPrintRecord(p, { autoPrint: true }),
                 }),
@@ -2703,6 +2900,14 @@
             ]);
           }))
           : h('p', { class: 'muted', text: 'まだ印刷履歴がありません。「プリント作成」タブでプリントを作成・印刷してください。' }),
+        allRecent.length > C.recentPrintsLimit ? h('div', { class: 'row', style: { 'margin-top': '10px' } }, [
+          h('button', {
+            type: 'button',
+            class: 'btn btn-sm',
+            text: showAllGradeHistory ? `最新 ${C.recentPrintsLimit}件だけ表示` : `過去の分をすべて表示（全 ${allRecent.length}件）`,
+            onclick: () => { showAllGradeHistory = !showAllGradeHistory; renderMain(); },
+          }),
+        ]) : null,
       ]));
 
       // Quick-log card (2-A: print-free subject recording)
