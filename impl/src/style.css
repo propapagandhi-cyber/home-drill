@@ -161,6 +161,9 @@ body {
   margin: 0 auto;
   padding: 16px 14px 32px;
 }
+.app-main.has-sticky-bar {
+  padding-bottom: 96px;
+}
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1414,6 +1417,59 @@ input:focus, select:focus, textarea:focus {
   flex: 1;
   min-height: 46px;
   font-size: 15px;
+}
+
+/* ---------- Grading Sticky Save Bar & Unsaved Confirm (v1.14) ---------- */
+.grade-sticky-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: blur(8px);
+  border-top: 1.5px solid var(--border);
+  box-shadow: 0 -4px 16px rgba(42, 40, 37, 0.08);
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+}
+.grade-sticky-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.grade-sticky-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.grade-sticky-score {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--stamp);
+  white-space: nowrap;
+}
+.confirm-summary {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1.5px solid var(--border);
+  margin: 10px 0 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.confirm-actions .btn {
+  flex: 1 1 150px;
 }
 
 /* ---------- A4 Print Rules ---------- */
