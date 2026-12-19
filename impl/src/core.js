@@ -454,6 +454,35 @@
     return sheet;
   }
 
+  /** Resolves the print record corresponding to a graded record, or synthesizes a viewable descriptor from rec.results. */
+  function printFromRecord(rec, prints) {
+    if (!rec || rec.mode === 'quick') return null;
+    const list = prints || [];
+    const byActive = list.find((p) => p && !p.deleted && ((rec.printId && p.id === rec.printId) || (rec.printCode && p.code === rec.printCode)));
+    if (byActive) return byActive;
+    const byAny = list.find((p) => p && ((rec.printId && p.id === rec.printId) || (rec.printCode && p.code === rec.printCode)));
+    if (byAny) return byAny;
+    const ids = Object.keys(rec.results || {});
+    if (!ids.length) return null;
+    const synthetic = {
+      id: rec.printId || rec.id,
+      code: String(rec.printCode || 'VIEW').toUpperCase(),
+      date: rec.date || '',
+      childId: rec.childId || '',
+      subject: rec.subject || 'kanji',
+      grade: Number(rec.grade) || 1,
+      mode: rec.mode === 'trace' ? 'trace' : 'test',
+      unit: '',
+      problemIds: ids,
+      gradedRecordId: rec.id || '',
+      createdAt: rec.savedAt || '',
+      updatedAt: rec.savedAt || '',
+    };
+    const pno = Number(rec.printNo);
+    if (Number.isInteger(pno) && pno > 0) synthetic.printNo = pno;
+    return synthetic;
+  }
+
   /** Returns active (non-deleted) graded records matching the given printCode or printId. */
   function findActivePrintRecords(records, printCode, printId) {
     const code = String(printCode || '').trim().toUpperCase();
@@ -783,7 +812,7 @@
   return {
     pad2, dkey, fromKey, addDays, isDate, isOff, sheetsOf, subjectName, subjectShort,
     QR_PREFIX, nextPrintNumber, formatPrintNo, generatePrintCode, encodePrintPayload, parsePrintPayload,
-    activePrints, isPrintGraded, buildSheetFromPrint,
+    activePrints, isPrintGraded, buildSheetFromPrint, printFromRecord,
     mergeProblemCatalog, filterProblems, listUnits, parsePrompt,
     pendingPrintProblemIds, selectProblems, selectProblemsWithMeta, tierForWrongCount, computeScore, applyGrading, rebuildProgress, findGradeMismatch, findActivePrintRecords, progressStats, scoreSeries,
     mondayOf, mondayFrom, sinceKey, isSickOn, goalOn, sheetsOn, weekOf, weekDone, weekRest,

@@ -510,3 +510,29 @@ describe('v1.11 reprint and print-cancellation recovery', () => {
     assert.equal(K.isPrintGraded(pLinked, [{ id: 'r_2', printId: 'p_2', printCode: 'B8K4', mode: 'test', deleted: true }]), false);
   });
 });
+
+describe('v1.12 past-print viewer modal helpers', () => {
+  it('printFromRecord resolves matching saved print, synthesizes from graded results when missing, and skips quick records', () => {
+    const saved = [
+      { id: 'p_1', code: 'A7K3', printNo: 4, date: '2026-12-19', childId: 'p2', subject: 'kanji', grade: 3, mode: 'test', problemIds: ['k3-001', 'k3-002'] },
+    ];
+    // Matches saved print
+    const recMatched = { id: 'r_1', date: '2026-12-19', childId: 'p2', subject: 'kanji', grade: 3, mode: 'test', printId: 'p_1', printCode: 'A7K3', results: { 'k3-001': true, 'k3-002': false } };
+    assert.equal(K.printFromRecord(recMatched, saved), saved[0]);
+
+    // Synthesizes a viewable print when prints history lacks an entry (e.g. QR-graded or legacy record)
+    const recOrphan = { id: 'r_2', date: '2026-12-15', childId: 'p2', subject: 'kanji', grade: 3, mode: 'test', printId: 'p_old', printCode: 'OLD9', printNo: 2, results: { 'k3-003': true, 'k3-004': false }, savedAt: '2026-12-15T09:00:00Z' };
+    const synth = K.printFromRecord(recOrphan, saved);
+    assert.ok(synth);
+    assert.equal(synth.code, 'OLD9');
+    assert.equal(synth.printNo, 2);
+    assert.deepEqual(synth.problemIds, ['k3-003', 'k3-004']);
+    const sheet = K.buildSheetFromPrint(synth, D.KANJI_PROBLEMS);
+    assert.ok(sheet);
+    assert.equal(sheet.problems.length, 2);
+
+    // Quick-log record has no print sheet
+    const recQuick = { id: 'q_1', date: '2026-12-19', childId: 'p2', subject: 'math', mode: 'quick', sheets: 1, results: {} };
+    assert.equal(K.printFromRecord(recQuick, saved), null);
+  });
+});

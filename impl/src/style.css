@@ -721,6 +721,77 @@ input:focus, select:focus, textarea:focus {
   margin-bottom: 10px;
 }
 
+/* ---------- Past Print Viewer Modal (v1.12) ---------- */
+.sheet-viewer-stage {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  padding: 10px;
+  overflow: auto;
+  max-height: 68vh;
+}
+.sheet-scale-box {
+  margin: 0 auto;
+  position: relative;
+  overflow: hidden;
+}
+.sheet-viewer-stage.is-zoomed .sheet-scale-box {
+  margin: 0;
+  overflow: visible;
+}
+.sheet-scale-box .print-sheet {
+  margin: 0;
+  transform-origin: top left;
+}
+.pv-q-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 62vh;
+  overflow-y: auto;
+}
+.pv-q-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.pv-q-item.is-wrong {
+  border-color: #ef9a9a;
+  background: var(--bad-soft);
+}
+.pv-q-num {
+  font-weight: 700;
+  color: var(--muted);
+  min-width: 28px;
+  flex-shrink: 0;
+}
+.pv-q-body {
+  flex: 1;
+  min-width: 0;
+}
+.pv-q-prompt {
+  font-size: 14px;
+  font-weight: 600;
+}
+.pv-q-prompt .hi {
+  color: var(--primary-dark);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.pv-q-ans {
+  font-family: "BIZ UDMincho", "Yu Mincho", serif;
+  font-size: 22px;
+  font-weight: 700;
+  min-width: 64px;
+  text-align: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .canvas-toolbar {
   display: flex;
   flex-wrap: wrap;
