@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.13（2026-12-19）';
+  const VERSION = '1.14（2026-12-19）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -116,9 +116,20 @@
 
   // Grading session state
   let gradeSession = null;
+  let gradeHistoryGuard = false;
   // { printId, code, date, childId, subject, grade, mode, problems, results: { [id]: bool }, comment,
   //   photoImg: HTMLImageElement|null, photoRotation: 0|90|180|270, showScoreOverlay: bool,
   //   dupMode: 'replace'|'add', zoomed: bool, saving: bool }
+
+  function ensureGradeHistoryGuard() {
+    if (gradeHistoryGuard) return;
+    if (typeof history !== 'undefined' && typeof history.pushState === 'function') {
+      try {
+        history.pushState({ hdGradeGuard: true }, '');
+        gradeHistoryGuard = true;
+      } catch (e) { /* ignore restricted history environments */ }
+    }
+  }
 
   // Album state
   let albumShowKanjiMap = false;
@@ -675,6 +686,7 @@
       save(LS.sel, selChildId);
     }
     view = 'grade';
+    ensureGradeHistoryGuard();
     renderAll();
     window.scrollTo(0, 0);
   }
@@ -723,8 +735,9 @@
     return false;
   }
 
-  async function saveGrading() {
+  async function saveGrading(opts) {
     if (!gradeSession || gradeSession.saving) return;
+    const nextView = (opts && typeof opts.nextView === 'string') ? opts.nextView : 'album';
     gradeSession.saving = true;
     renderMain();
 
@@ -840,9 +853,72 @@
     toast(toReplace.length ? `${score}点で上書き保存しました！` : `${score}点で保存しました！`);
     for (const d of affectedDates) rejudgeFrom(d);
     gradeSession = null;
-    view = 'album';
+    view = nextView;
+    if (view === 'print' && !currentSheet) currentSheet = buildSheet(printOpts);
     renderAll();
     window.scrollTo(0, 0);
+  }
+
+  /** Prompts the user when leaving an unsaved grading session (back button, tab switch, or browser back). */
+  function openUnsavedGradeModal(opts) {
+    if (!gradeSession || gradeSession.saving) return;
+    const o = opts || {};
+    const gs = gradeSession;
+    const ch = settings.children.find((c) => c.id === gs.childId) || child();
+    const { score, correct, total } = K.computeScore(gs.results);
+    const gsNoStr = K.formatPrintNo(gs.printNo, C);
+    const existingSame = K.findActivePrintRecords(records, gs.code, gs.printId);
+
+    stopKidAnim();
+    const panel = $('modal-panel');
+    panel.textContent = '';
+
+    panel.append(
+      h('div', { class: 'row-between', style: { 'margin-bottom': '8px' } }, [
+        h('strong', { style: { 'font-size': '17px' }, text: '採点結果を保存しますか？' }),
+        h('button', { type: 'button', class: 'btn btn-sm', text: '閉じる', onclick: closeModal }),
+      ]),
+      h('p', { class: 'muted', style: { margin: '0' }, text: 'このプリントの採点結果がまだ保存されていません。保存せずに離れると、採点内容や写真は消えてしまいます。' }),
+      h('div', { class: 'confirm-summary' }, [
+        h('strong', { text: `${ch ? ch.name : gs.childId}（小${gs.grade}）　${K.subjectName(gs.subject, C)}${gsNoStr ? ` ${gsNoStr}` : ''}（ID: ${gs.code}）` }),
+        h('div', { class: 'row' }, [
+          h('strong', { style: { color: 'var(--stamp)', 'font-size': '18px' }, text: `${score}点` }),
+          h('span', { class: 'muted', text: `正解 ${correct} / ${total} 問・${gs.photoImg ? '写真あり' : '写真なし'}` }),
+        ]),
+        existingSame.length
+          ? h('div', { class: 'muted', style: { color: '#6b4204' }, text: `※同じプリントの採点記録があります（${gs.dupMode === 'add' ? '別の記録として追加' : '前の記録を上書き'}で保存されます）` })
+          : null,
+      ]),
+      h('div', { class: 'confirm-actions' }, [
+        h('button', {
+          type: 'button',
+          class: 'btn btn-ok',
+          text: '保存する',
+          onclick: () => {
+            closeModal();
+            saveGrading({ nextView: o.nextView || 'grade' });
+          },
+        }),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-danger',
+          text: o.discardLabel || '保存せずに戻る',
+          onclick: () => {
+            closeModal();
+            gradeSession = null;
+            if (typeof o.onDiscard === 'function') o.onDiscard();
+            else { renderAll(); window.scrollTo(0, 0); }
+          },
+        }),
+        h('button', {
+          type: 'button',
+          class: 'btn',
+          text: '採点をつづける',
+          onclick: closeModal,
+        }),
+      ]),
+    );
+    $('modal').hidden = false;
   }
 
   async function saveQuickRecord() {
@@ -2977,19 +3053,44 @@
     }, settings.children.map((c) => h('option', { value: c.id, text: `${c.name}（小${c.grade}）`, selected: c.id === gs.childId })));
 
     const gsNoStr = K.formatPrintNo(gs.printNo, C);
+    const shortSaveLabel = gs.saving
+      ? '保存中…'
+      : (gs.photoImg
+        ? (score === 100 && gs.showScoreOverlay ? '満点花丸で保存' : '写真つきで保存')
+        : '保存する');
+
     root.append(h('div', { class: 'row-between', style: { 'margin-bottom': '12px' } }, [
       h('div', { class: 'row' }, [
-        h('button', { type: 'button', class: 'btn btn-sm', text: '← 別のプリントを選ぶ', onclick: () => { gradeSession = null; renderMain(); } }),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-sm',
+          text: '← 別のプリントを選ぶ',
+          onclick: () => openUnsavedGradeModal({
+            nextView: 'grade',
+            discardLabel: '保存せずに戻る',
+            onDiscard: () => { renderAll(); window.scrollTo(0, 0); },
+          }),
+        }),
         gradeChildSel,
         h('span', { class: 'muted', text: `小${gs.grade} ${K.subjectName(gs.subject, C)}${gsNoStr ? ` ${gsNoStr}` : ''}（ID: ${gs.code}）` }),
       ]),
-      h('label', { class: 'row', style: { 'font-size': '13px' } }, [
-        h('span', { text: '学習日:' }),
-        h('input', {
-          type: 'date',
-          value: gs.date,
-          style: { 'min-height': '36px', padding: '4px 8px' },
-          onchange: (e) => { if (K.isDate(e.target.value)) gs.date = e.target.value; },
+      h('div', { class: 'row' }, [
+        h('label', { class: 'row', style: { 'font-size': '13px' } }, [
+          h('span', { text: '学習日:' }),
+          h('input', {
+            type: 'date',
+            value: gs.date,
+            style: { 'min-height': '36px', padding: '4px 8px' },
+            onchange: (e) => { if (K.isDate(e.target.value)) gs.date = e.target.value; },
+          }),
+        ]),
+        h('span', { class: 'badge badge-warn', text: '未保存' }),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-ok btn-sm',
+          disabled: gs.saving,
+          text: shortSaveLabel,
+          onclick: () => saveGrading(),
         }),
       ]),
     ]));
@@ -3159,12 +3260,30 @@
           style: { flex: '1' },
           disabled: gs.saving,
           text: saveBtnLabel,
-          onclick: saveGrading,
+          onclick: () => saveGrading(),
         }),
       ]),
     ]);
 
     root.append(h('div', { class: 'grade-layout' }, [leftCard, rightCard]));
+
+    // Fixed bottom sticky save bar so the score, unsaved state, and save button are always visible
+    root.append(h('div', { class: 'grade-sticky-bar no-print', role: 'region', 'aria-label': '採点の保存バー' }, [
+      h('div', { class: 'grade-sticky-inner' }, [
+        h('div', { class: 'grade-sticky-info' }, [
+          h('span', { class: 'grade-sticky-score', text: `${score}点` }),
+          h('span', { class: 'muted', text: `（${correct}/${total}問）` }),
+          h('span', { class: 'badge badge-warn', text: '未保存' }),
+        ]),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-ok',
+          disabled: gs.saving,
+          text: shortSaveLabel,
+          onclick: () => saveGrading(),
+        }),
+      ]),
+    ]));
 
     if (gs.photoImg) {
       renderGradeCanvas(canvas);
@@ -3618,6 +3737,7 @@
   function renderMain() {
     const main = $('app');
     main.textContent = '';
+    main.classList.toggle('has-sticky-bar', view === 'grade' && !!gradeSession);
     if (view === 'print') renderPrintTab(main);
     else if (view === 'grade') renderGradeTab(main);
     else if (view === 'album') renderAlbumTab(main);
@@ -3634,12 +3754,50 @@
   // ---------- Boot ----------
   for (const btn of document.querySelectorAll('.tab')) {
     btn.addEventListener('click', () => {
-      view = btn.dataset.view;
+      const targetView = btn.dataset.view;
+      if (view === 'grade' && gradeSession && !gradeSession.saving) {
+        const isSameTab = targetView === 'grade';
+        openUnsavedGradeModal({
+          nextView: targetView,
+          discardLabel: isSameTab ? '保存せずに戻る' : '保存せずに移動',
+          onDiscard: () => {
+            view = targetView;
+            if (view === 'print' && !currentSheet) currentSheet = buildSheet(printOpts);
+            renderAll();
+            window.scrollTo(0, 0);
+          },
+        });
+        return;
+      }
+      view = targetView;
       if (view === 'print' && !currentSheet) currentSheet = buildSheet(printOpts);
       renderAll();
       window.scrollTo(0, 0);
     });
   }
+  window.addEventListener('popstate', () => {
+    gradeHistoryGuard = false;
+    if (gradeSession && !gradeSession.saving) {
+      ensureGradeHistoryGuard();
+      if (!$('modal').hidden) closeModal();
+      view = 'grade';
+      renderAll();
+      openUnsavedGradeModal({
+        nextView: 'grade',
+        discardLabel: '保存せずに戻る',
+        onDiscard: () => {
+          renderAll();
+          window.scrollTo(0, 0);
+        },
+      });
+    }
+  });
+  window.addEventListener('beforeunload', (e) => {
+    if (gradeSession && !gradeSession.saving) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
   $('modal-backdrop').addEventListener('click', closeModal);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('modal').hidden) closeModal(); });
 
