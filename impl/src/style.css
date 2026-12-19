@@ -83,6 +83,13 @@ body {
   flex-wrap: wrap;
   gap: 6px;
 }
+.child-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
 .child-pill {
   display: inline-flex;
   align-items: center;
