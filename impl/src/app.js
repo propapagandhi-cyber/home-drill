@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.10（2026-12-15）';
+  const VERSION = '1.11（2026-12-19）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -110,6 +110,7 @@
     avoidPending: true,
   };
   let currentSheet = null; // { id, code, date, childId, subject, grade, mode, unit, problemIds, problems, payload }
+  let printHistoryOpen = false;
 
   // Grading session state
   let gradeSession = null;
@@ -263,7 +264,7 @@
       selChildId = settings.children[0].id;
       save(LS.sel, selChildId);
     }
-    if (printInputsChanged && currentSheet && !prints.some((p) => p.id === currentSheet.id)) {
+    if (printInputsChanged && currentSheet && !prints.some((p) => p && p.id === currentSheet.id && !p.deleted)) {
       currentSheet = buildSheet(printOpts);
     }
     persistLocal();
@@ -382,39 +383,116 @@
     return sheet;
   }
 
+  async function syncYearPrints(yr) {
+    if (!sync) return;
+    const yStr = String(yr);
+    const localYear = prints.filter((p) => p && String(p.date || '').startsWith(yStr));
+    const merged = await sync.pushPrints(yr, localYear);
+    prints = K.mergeById(prints, merged, 'updatedAt');
+  }
+
   async function recordAndPrintSheet() {
     if (!currentSheet) {
       currentSheet = buildSheet(printOpts);
       if (!currentSheet) { toast('条件に合う問題がありません'); return; }
       renderPrintHost();
     }
-    const storedPrint = {
-      id: currentSheet.id,
-      code: currentSheet.code,
-      date: currentSheet.date,
-      childId: currentSheet.childId,
-      subject: currentSheet.subject,
-      grade: currentSheet.grade,
-      mode: currentSheet.mode,
-      unit: currentSheet.unit,
-      problemIds: currentSheet.problemIds,
-      gradedRecordId: currentSheet.gradedRecordId || '',
-      createdAt: currentSheet.createdAt,
-      updatedAt: new Date().toISOString(),
-    };
-    if (Number.isInteger(Number(currentSheet.printNo)) && Number(currentSheet.printNo) > 0) {
-      storedPrint.printNo = Number(currentSheet.printNo);
+    const curPrintNo = Number(currentSheet.printNo);
+    const validPrintNo = (Number.isInteger(curPrintNo) && curPrintNo > 0) ? curPrintNo : 0;
+    const existing = prints.find((p) => p && p.id === currentSheet.id && !p.deleted);
+    const needsSave = !existing
+      || (Number(existing.printNo) || 0) !== validPrintNo
+      || existing.mode !== currentSheet.mode;
+
+    if (needsSave) {
+      const storedPrint = {
+        id: currentSheet.id,
+        code: currentSheet.code,
+        date: currentSheet.date,
+        childId: currentSheet.childId,
+        subject: currentSheet.subject,
+        grade: currentSheet.grade,
+        mode: currentSheet.mode,
+        unit: currentSheet.unit,
+        problemIds: currentSheet.problemIds,
+        gradedRecordId: currentSheet.gradedRecordId || '',
+        createdAt: currentSheet.createdAt,
+        updatedAt: new Date().toISOString(),
+      };
+      if (validPrintNo > 0) storedPrint.printNo = validPrintNo;
+      prints = K.mergeById(prints, [storedPrint], 'updatedAt');
+      persistLocal();
+
+      if (sync) {
+        syncState = 'saving';
+        renderSync();
+        const yr = Number(storedPrint.date.slice(0, 4));
+        syncYearPrints(yr).then(() => {
+          syncState = 'ok';
+          persistLocal();
+          renderSync();
+        }).catch((e) => {
+          syncKind = (e && e.kind) || 'unknown';
+          syncState = syncKind === 'offline' ? 'offline' : 'error';
+          renderSync();
+        });
+      }
     }
-    prints = K.mergeById(prints, [storedPrint], 'updatedAt');
+    window.print();
+    renderMain();
+  }
+
+  /** Loads a previously recorded print into the A4 print preview and optionally triggers window.print(). */
+  function reprintPrintRecord(p, opts) {
+    const o = opts || {};
+    const sheet = K.buildSheetFromPrint(p, allProblems());
+    if (!sheet) { toast('このプリントの問題データが見つかりませんでした'); return; }
+    if (settings.children.some((c) => c.id === sheet.childId)) {
+      selChildId = sheet.childId;
+      save(LS.sel, selChildId);
+    }
+    printOpts.subject = sheet.subject;
+    printOpts.grade = sheet.grade;
+    printOpts.unit = sheet.unit || '';
+    printOpts.count = sheet.problemIds.length;
+    printOpts.mode = sheet.mode;
+    currentSheet = sheet;
+    view = 'print';
+    renderAll();
+    window.scrollTo(0, 0);
+    if (o.autoPrint !== false) {
+      window.print();
+    } else {
+      const noStr = K.formatPrintNo(sheet.printNo, C);
+      toast(`${noStr ? `${noStr}（ID: ${sheet.code}）` : `ID: ${sheet.code}`}をプレビューに表示しました`);
+    }
+  }
+
+  /** Logically cancels (deletes) an ungraded print history entry, freeing its printNo and pending-avoidance problems. */
+  function cancelPrintRecord(p) {
+    if (!p) return;
+    if (K.isPrintGraded(p, records)) {
+      toast('採点済みのプリントは取り消せません');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const tombstone = Object.assign({}, p, { deleted: true, updatedAt: nowIso });
+    prints = K.mergeById(prints, [tombstone], 'updatedAt');
+    if (currentSheet && currentSheet.id !== p.id) {
+      const curPrinted = prints.some((x) => x && x.id === currentSheet.id && !x.deleted);
+      if (!curPrinted && currentSheet.childId === p.childId) {
+        currentSheet = buildSheet(printOpts);
+      }
+    }
     persistLocal();
+    toast('印刷履歴を取り消しました');
+    renderAll();
 
     if (sync) {
       syncState = 'saving';
       renderSync();
-      const yr = Number(storedPrint.date.slice(0, 4));
-      sync.pushPrints(yr, [storedPrint]).then((merged) => {
-        const yStr = String(yr);
-        prints = prints.filter((p) => !String(p.date || '').startsWith(yStr)).concat(merged);
+      const yr = Number(String(tombstone.date || today()).slice(0, 4));
+      syncYearPrints(yr).then(() => {
         syncState = 'ok';
         persistLocal();
         renderSync();
@@ -424,8 +502,6 @@
         renderSync();
       });
     }
-    window.print();
-    renderMain();
   }
 
   // ---------- Score overlay & 100-pt Hanamaru on Canvas ----------
@@ -622,7 +698,7 @@
     // 1) Full QR payload HD1:...
     const parsed = K.parsePrintPayload(text);
     if (parsed) {
-      const existing = prints.find((p) => p.code === parsed.code);
+      const existing = prints.find((p) => p && !p.deleted && p.code === parsed.code) || prints.find((p) => p && p.code === parsed.code);
       const mergedPrint = existing
         ? Object.assign({}, existing, parsed.printNo && !existing.printNo ? { printNo: parsed.printNo } : {})
         : parsed;
@@ -631,10 +707,11 @@
     }
     // 2) Short Print ID (e.g. A7K3)
     const code = text.toUpperCase();
-    const match = prints
+    const sortedPrints = prints
       .slice()
-      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
-      .find((p) => String(p.code || '').toUpperCase() === code);
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    const match = sortedPrints.find((p) => p && !p.deleted && String(p.code || '').toUpperCase() === code)
+      || sortedPrints.find((p) => p && String(p.code || '').toUpperCase() === code);
     if (match) {
       openGradeFromPrint(match);
       return true;
@@ -705,7 +782,8 @@
     }
 
     records = K.mergeById(records, tombstones.concat([record]), 'savedAt');
-    const matchingPrint = prints.find((p) => p.id === gradeSession.printId || p.code === gradeSession.code);
+    const matchingPrint = prints.find((p) => p && !p.deleted && (p.id === gradeSession.printId || p.code === gradeSession.code))
+      || prints.find((p) => p && (p.id === gradeSession.printId || p.code === gradeSession.code));
     let updatedPrint = null;
     if (matchingPrint) {
       updatedPrint = Object.assign({}, matchingPrint, {
@@ -713,6 +791,7 @@
         gradedRecordId: recId,
         updatedAt: nowIso,
       });
+      delete updatedPrint.deleted;
       prints = K.mergeById(prints, [updatedPrint], 'updatedAt');
     }
     if (!settings.since || dt < settings.since) {
@@ -741,9 +820,7 @@
         await rebuildAndSyncProgress([...affectedChildren], nowIso);
         if (updatedPrint) {
           const pYr = Number(String(updatedPrint.date || dt).slice(0, 4));
-          const mergedPrints = await sync.pushPrints(pYr, [updatedPrint]);
-          const pyStr = String(pYr);
-          prints = prints.filter((p) => !String(p.date || '').startsWith(pyStr)).concat(mergedPrints);
+          await syncYearPrints(pYr);
         }
         if (!fileShas[L.drillSettings]) await sync.pushSettings(settings);
         syncState = 'ok';
@@ -906,9 +983,7 @@
         await rebuildAndSyncProgress(affectedChildren, nowIso);
         if (updatedPrint) {
           const pYr = Number(String(updatedPrint.date).slice(0, 4));
-          const mergedPrints = await sync.pushPrints(pYr, [updatedPrint]);
-          const pyStr = String(pYr);
-          prints = prints.filter((p) => !String(p.date || '').startsWith(pyStr)).concat(mergedPrints);
+          await syncYearPrints(pYr);
         }
         syncState = 'ok';
         persistLocal();
@@ -2392,26 +2467,105 @@
       : null;
 
     const pending = K.pendingPrintProblemIds(prints, records, ch.id, today(), C, { subject: printOpts.subject, grade: printOpts.grade });
-    const currentAlreadyPrinted = !!(currentSheet && prints.some((p) => p.id === currentSheet.id));
-    const pendingBanner = pending.printCount > 0
-      ? h('div', { class: 'info-banner' }, [
-        h('span', {
-          text: currentAlreadyPrinted
-            ? `このプリント（${curPrintNoStr ? `${curPrintNoStr}・` : ''}ID: ${currentSheet.code}）を印刷履歴に記録しました。次の日分を印刷するには「次のプリントを作る」を押してください（未採点 ${pending.printCount}枚・${pending.problemIds.size}問を自動で避けます）。`
-            : `未採点の印刷プリントが ${pending.printCount}枚（${pending.problemIds.size}問）あります。${printOpts.avoidPending !== false ? '重複しない問題を自動で選んでいます。' : '未採点分も出題対象に含めています。'}`,
+    const currentPrintRec = currentSheet ? prints.find((p) => p && p.id === currentSheet.id && !p.deleted) : null;
+    const currentAlreadyPrinted = !!currentPrintRec;
+    const currentIsGraded = currentPrintRec ? K.isPrintGraded(currentPrintRec, records) : false;
+
+    const avoidPendingCheck = pending.printCount > 0
+      ? h('label', { class: 'row', style: { 'font-size': '12px', cursor: 'pointer', 'font-weight': '600' } }, [
+        h('input', {
+          type: 'checkbox',
+          checked: printOpts.avoidPending !== false,
+          onchange: (e) => {
+            printOpts.avoidPending = e.target.checked;
+            currentSheet = buildSheet(printOpts);
+            renderAll();
+          },
         }),
-        h('label', { class: 'row', style: { 'font-size': '12px', cursor: 'pointer', 'font-weight': '600' } }, [
-          h('input', {
-            type: 'checkbox',
-            checked: printOpts.avoidPending !== false,
-            onchange: (e) => {
-              printOpts.avoidPending = e.target.checked;
-              currentSheet = buildSheet(printOpts);
-              renderAll();
-            },
-          }),
-          h('span', { text: '未採点分を避ける' }),
+        h('span', { text: '未採点分を避ける' }),
+      ])
+      : null;
+
+    let pendingBanner = null;
+    if (currentAlreadyPrinted) {
+      const msg = currentIsGraded
+        ? `採点済みのプリント（${curPrintNoStr ? `${curPrintNoStr}・` : ''}ID: ${currentSheet.code}）を再印刷用に表示しています。`
+        : `このプリント（${curPrintNoStr ? `${curPrintNoStr}・` : ''}ID: ${currentSheet.code}）を印刷履歴に記録しました。印刷をキャンセルした場合は「もう一度 A4 印刷する」で再印刷するか、「印刷を取り消す」で履歴から消せます。`;
+      pendingBanner = h('div', { class: 'info-banner' }, [
+        h('span', { text: msg }),
+        h('div', { class: 'row' }, [
+          !currentIsGraded ? h('button', {
+            type: 'button',
+            class: 'btn btn-sm btn-danger',
+            text: '印刷を取り消す',
+            onclick: () => cancelPrintRecord(currentPrintRec),
+          }) : null,
+          avoidPendingCheck,
         ]),
+      ]);
+    } else if (pending.printCount > 0) {
+      pendingBanner = h('div', { class: 'info-banner' }, [
+        h('span', {
+          text: `未採点の印刷プリントが ${pending.printCount}枚（${pending.problemIds.size}問）あります。${printOpts.avoidPending !== false ? '重複しない問題を自動で選んでいます。' : '未採点分も出題対象に含めています。'}`,
+        }),
+        avoidPendingCheck,
+      ]);
+    }
+
+    const childRecent = K.activePrints(prints, { childId: ch.id, limit: C.recentPrintsLimit });
+    const ungradedRecentCount = childRecent.filter((p) => !K.isPrintGraded(p, records)).length;
+    const recentDetails = childRecent.length
+      ? h('details', {
+        class: 'recent-prints-details',
+        open: printHistoryOpen,
+        ontoggle: (e) => { printHistoryOpen = e.target.open; },
+      }, [
+        h('summary', {
+          text: `${ch.name} の最近の印刷プリントを再印刷・取り消す（${childRecent.length}件${ungradedRecentCount ? `・うち未採点 ${ungradedRecentCount}件` : ''}）`,
+        }),
+        h('div', { class: 'recent-prints-list' }, childRecent.map((p) => {
+          const graded = K.isPrintGraded(p, records);
+          const subj = K.subjectName(p.subject || 'kanji', C);
+          const pNoStr = K.formatPrintNo(p.printNo, C);
+          const isCurrent = !!(currentSheet && currentSheet.id === p.id);
+          const cancelBtn = !graded ? h('button', { type: 'button', class: 'btn btn-sm btn-danger', text: '取消' }) : null;
+          if (cancelBtn) {
+            cancelBtn.addEventListener('click', () => {
+              if (!cancelBtn.dataset.sure) {
+                cancelBtn.dataset.sure = '1';
+                cancelBtn.textContent = '本当に消す';
+                setTimeout(() => { delete cancelBtn.dataset.sure; cancelBtn.textContent = '取消'; }, 4000);
+                return;
+              }
+              cancelPrintRecord(p);
+            });
+          }
+          return h('div', { class: `recent-item-row${isCurrent ? ' is-current' : ''}` }, [
+            h('button', {
+              type: 'button',
+              class: 'recent-item-main',
+              onclick: () => reprintPrintRecord(p, { autoPrint: false }),
+            }, [
+              h('div', {}, [
+                h('strong', { text: `${p.date}　${subj}${pNoStr ? ` ${pNoStr}` : ''}（小${p.grade}・${p.problemIds.length}問）` }),
+                h('div', { class: 'muted', text: `ID: ${p.code}　${p.mode === 'trace' ? 'なぞり書き' : 'かきとりテスト'}${p.unit ? ' / ' + p.unit : ''}` }),
+              ]),
+              h('div', { class: 'row' }, [
+                isCurrent ? h('span', { class: 'badge badge-primary', text: '表示中' }) : null,
+                h('span', { class: `badge ${graded ? 'badge-ok' : 'badge-warn'}`, text: graded ? '採点済み' : '未採点' }),
+              ]),
+            ]),
+            h('div', { class: 'recent-item-actions' }, [
+              h('button', {
+                type: 'button',
+                class: `btn btn-sm${!graded ? ' btn-primary' : ''}`,
+                text: '再印刷',
+                onclick: () => reprintPrintRecord(p, { autoPrint: true }),
+              }),
+              cancelBtn,
+            ]),
+          ]);
+        })),
       ])
       : null;
 
@@ -2460,7 +2614,7 @@
                 id: currentSheet.id, code: currentSheet.code, date: currentSheet.date,
                 childId: currentSheet.childId, subject: currentSheet.subject, grade: currentSheet.grade,
                 mode: currentSheet.mode, unit: currentSheet.unit, problemIds: currentSheet.problemIds,
-                gradedRecordId: '', createdAt: currentSheet.createdAt, updatedAt: new Date().toISOString(),
+                gradedRecordId: currentSheet.gradedRecordId || '', createdAt: currentSheet.createdAt, updatedAt: new Date().toISOString(),
               };
               if (Number.isInteger(Number(currentSheet.printNo)) && Number(currentSheet.printNo) > 0) {
                 sp.printNo = Number(currentSheet.printNo);
@@ -2474,7 +2628,7 @@
             type: 'button',
             class: `btn${currentAlreadyPrinted ? '' : ' btn-primary'}`,
             disabled: !currentSheet,
-            text: 'A4 印刷する',
+            text: currentAlreadyPrinted ? 'もう一度 A4 印刷する' : 'A4 印刷する',
             onclick: recordAndPrintSheet,
           }),
         ]),
@@ -2488,6 +2642,7 @@
             ? `今回の ${currentSheet.problems.length}問の内訳：苦手復習 ${currentSheet.breakdown.weakReview}問・確認復習 ${currentSheet.breakdown.checkReview}問・新規 ${currentSheet.breakdown.unseen}問${currentSheet.breakdown.extra ? `・再確認 ${currentSheet.breakdown.extra}問` : ''}${currentSheet.mode !== 'trace' && currentSheet.problems.length <= 10 ? '（下部に 60 マスの 5 回練習欄つき）' : ''}`
             : '下に A4 縦書きプレビューを表示しています。',
         }),
+      recentDetails,
     ]));
   }
 
@@ -2496,10 +2651,7 @@
     // Print selector card (when no session open, or collapsible switch)
     if (!gradeSession) {
       const codeInput = h('input', { type: 'text', placeholder: 'プリントID（例：A7K3）またはQR文字列', style: { flex: '1', 'min-width': '180px' } });
-      const recent = prints
-        .slice()
-        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
-        .slice(0, C.recentPrintsLimit);
+      const recent = K.activePrints(prints, { limit: C.recentPrintsLimit });
 
       root.append(h('section', { class: 'card' }, [
         h('h2', { text: '採点するプリントを選ぶ' }),
@@ -2508,23 +2660,46 @@
           codeInput,
           h('button', { type: 'button', class: 'btn', text: '呼び出す', onclick: () => lookupPrintByInput(codeInput.value) }),
         ]),
-        h('h3', { text: '最近の印刷プリント（1タップで採点）' }),
+        h('h3', { text: '最近の印刷プリント（タップで採点・右ボタンで再印刷）' }),
         recent.length
           ? h('div', { class: 'recent-prints-list' }, recent.map((p) => {
             const ch = settings.children.find((c) => c.id === p.childId);
-            const graded = !!p.gradedRecordId;
+            const graded = K.isPrintGraded(p, records);
             const subj = K.subjectName(p.subject || 'kanji', C);
             const pNoStr = K.formatPrintNo(p.printNo, C);
-            return h('button', {
-              type: 'button',
-              class: 'recent-item',
-              onclick: () => openGradeFromPrint(p),
-            }, [
-              h('div', {}, [
-                h('strong', { text: `${p.date}　${ch ? ch.name : p.childId}（${subj}${pNoStr ? ` ${pNoStr}` : ''}・小${p.grade}・${p.problemIds.length}問）` }),
-                h('div', { class: 'muted', text: `ID: ${p.code}　${p.mode === 'trace' ? 'なぞり書き' : 'かきとりテスト'}${p.unit ? ' / ' + p.unit : ''}` }),
+            const cancelBtn = !graded ? h('button', { type: 'button', class: 'btn btn-sm btn-danger', text: '取消' }) : null;
+            if (cancelBtn) {
+              cancelBtn.addEventListener('click', () => {
+                if (!cancelBtn.dataset.sure) {
+                  cancelBtn.dataset.sure = '1';
+                  cancelBtn.textContent = '本当に消す';
+                  setTimeout(() => { delete cancelBtn.dataset.sure; cancelBtn.textContent = '取消'; }, 4000);
+                  return;
+                }
+                cancelPrintRecord(p);
+              });
+            }
+            return h('div', { class: 'recent-item-row' }, [
+              h('button', {
+                type: 'button',
+                class: 'recent-item-main',
+                onclick: () => openGradeFromPrint(p),
+              }, [
+                h('div', {}, [
+                  h('strong', { text: `${p.date}　${ch ? ch.name : p.childId}（${subj}${pNoStr ? ` ${pNoStr}` : ''}・小${p.grade}・${p.problemIds.length}問）` }),
+                  h('div', { class: 'muted', text: `ID: ${p.code}　${p.mode === 'trace' ? 'なぞり書き' : 'かきとりテスト'}${p.unit ? ' / ' + p.unit : ''}` }),
+                ]),
+                h('span', { class: `badge ${graded ? 'badge-ok' : 'badge-warn'}`, text: graded ? '採点済み' : '未採点' }),
               ]),
-              h('span', { class: `badge ${graded ? 'badge-ok' : 'badge-warn'}`, text: graded ? '採点済み' : '未採点' }),
+              h('div', { class: 'recent-item-actions' }, [
+                h('button', {
+                  type: 'button',
+                  class: 'btn btn-sm',
+                  text: '再印刷',
+                  onclick: () => reprintPrintRecord(p, { autoPrint: true }),
+                }),
+                cancelBtn,
+              ]),
             ]);
           }))
           : h('p', { class: 'muted', text: 'まだ印刷履歴がありません。「プリント作成」タブでプリントを作成・印刷してください。' }),

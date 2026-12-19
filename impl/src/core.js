@@ -182,7 +182,7 @@
     const problemIds = new Set();
     let printCount = 0;
     for (const p of prints || []) {
-      if (!p || p.childId !== childId) continue;
+      if (!p || p.deleted || p.childId !== childId) continue;
       if (f.subject && p.subject !== f.subject) continue;
       if (f.grade && Number(p.grade) !== Number(f.grade)) continue;
       if (p.gradedRecordId) continue;
@@ -398,6 +398,60 @@
     if (!g || Number(currentChild.grade) === g) return null;
     const suggested = (children || []).find((c) => c.id !== currentChild.id && Number(c.grade) === g) || null;
     return { currentChild, selectedGrade: g, suggested };
+  }
+
+  /** Returns active (non-deleted) prints sorted newest-first, optionally filtered by child/subject/limit. */
+  function activePrints(prints, opts) {
+    const o = opts || {};
+    let list = (prints || []).filter((p) => {
+      if (!p || p.deleted) return false;
+      if (o.childId && p.childId !== o.childId) return false;
+      if (o.subject && (p.subject || 'kanji') !== o.subject) return false;
+      return true;
+    });
+    list = list.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    return o.limit ? list.slice(0, o.limit) : list;
+  }
+
+  /** Returns whether a saved print already has an active graded record. */
+  function isPrintGraded(printObj, records) {
+    if (!printObj) return false;
+    const recs = records || [];
+    if (findActivePrintRecords(recs, printObj.code, printObj.id).length > 0) return true;
+    if (printObj.gradedRecordId) {
+      const match = recs.find((r) => r && r.id === printObj.gradedRecordId);
+      if (!match || !match.deleted) return true;
+    }
+    return false;
+  }
+
+  /** Reconstructs a printable sheet object from a saved print record (preserving id, code, printNo, problems & QR). */
+  function buildSheetFromPrint(printObj, allProblems) {
+    if (!printObj || !Array.isArray(printObj.problemIds) || !printObj.problemIds.length) return null;
+    const byId = new Map();
+    for (const pr of allProblems || []) if (pr && pr.id) byId.set(pr.id, pr);
+    const problems = printObj.problemIds.map((id) => byId.get(id)).filter(Boolean);
+    if (!problems.length) return null;
+    const sheet = {
+      id: printObj.id,
+      code: String(printObj.code || '').toUpperCase(),
+      date: printObj.date || '',
+      childId: printObj.childId || '',
+      subject: printObj.subject || 'kanji',
+      grade: Number(printObj.grade) || 1,
+      mode: printObj.mode === 'trace' ? 'trace' : 'test',
+      unit: printObj.unit || '',
+      problemIds: problems.map((p) => p.id),
+      problems,
+      breakdown: null,
+      gradedRecordId: printObj.gradedRecordId || '',
+      createdAt: printObj.createdAt || new Date().toISOString(),
+      updatedAt: printObj.updatedAt || printObj.createdAt || new Date().toISOString(),
+    };
+    const pno = Number(printObj.printNo);
+    if (Number.isInteger(pno) && pno > 0) sheet.printNo = pno;
+    sheet.payload = encodePrintPayload(sheet);
+    return sheet;
   }
 
   /** Returns active (non-deleted) graded records matching the given printCode or printId. */
@@ -729,6 +783,7 @@
   return {
     pad2, dkey, fromKey, addDays, isDate, isOff, sheetsOf, subjectName, subjectShort,
     QR_PREFIX, nextPrintNumber, formatPrintNo, generatePrintCode, encodePrintPayload, parsePrintPayload,
+    activePrints, isPrintGraded, buildSheetFromPrint,
     mergeProblemCatalog, filterProblems, listUnits, parsePrompt,
     pendingPrintProblemIds, selectProblems, selectProblemsWithMeta, tierForWrongCount, computeScore, applyGrading, rebuildProgress, findGradeMismatch, findActivePrintRecords, progressStats, scoreSeries,
     mondayOf, mondayFrom, sinceKey, isSickOn, goalOn, sheetsOn, weekOf, weekDone, weekRest,

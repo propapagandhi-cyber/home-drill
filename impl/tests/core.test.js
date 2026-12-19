@@ -437,3 +437,76 @@ describe('v1.10 sequential print numbering per child and subject', () => {
     assert.equal(legacyDecoded.code, 'A7K3');
   });
 });
+
+describe('v1.11 reprint and print-cancellation recovery', () => {
+  it('buildSheetFromPrint restores exact id, code, printNo, ordered problems, and QR payload', () => {
+    const savedPrint = {
+      id: 'p_20261219_A7K3',
+      code: 'A7K3',
+      printNo: 4,
+      date: '2026-12-19',
+      childId: 'p2',
+      subject: 'kanji',
+      grade: 3,
+      mode: 'test',
+      unit: '',
+      problemIds: ['k3-005', 'k3-001', 'k3-010'],
+      gradedRecordId: '',
+      createdAt: '2026-12-19T00:10:00Z',
+      updatedAt: '2026-12-19T00:10:00Z',
+    };
+    const sheet = K.buildSheetFromPrint(savedPrint, D.KANJI_PROBLEMS);
+    assert.ok(sheet);
+    assert.equal(sheet.id, savedPrint.id);
+    assert.equal(sheet.code, 'A7K3');
+    assert.equal(sheet.printNo, 4);
+    assert.deepEqual(sheet.problemIds, ['k3-005', 'k3-001', 'k3-010']);
+    assert.deepEqual(sheet.problems.map((p) => p.id), ['k3-005', 'k3-001', 'k3-010']);
+    assert.equal(sheet.payload, 'HD1:A7K3|p2|kanji|3|test|k3-005,k3-001,k3-010|4');
+    assert.equal(K.buildSheetFromPrint({ id: 'p_empty', code: 'XXXX', problemIds: ['nonexistent'] }, D.KANJI_PROBLEMS), null);
+  });
+
+  it('excludes deleted (cancelled) prints from activePrints, pendingPrintProblemIds, and nextPrintNumber, and allows clean re-recording', () => {
+    const p1 = {
+      id: 'p_20261219_AAA1', code: 'AAA1', printNo: 1, date: '2026-12-19', childId: 'p2',
+      subject: 'kanji', grade: 3, mode: 'test', problemIds: ['k3-001', 'k3-002'],
+      gradedRecordId: '', createdAt: '2026-12-19T01:00:00Z', updatedAt: '2026-12-19T01:00:00Z',
+    };
+    const p2 = {
+      id: 'p_20261219_AAA2', code: 'AAA2', printNo: 2, date: '2026-12-19', childId: 'p2',
+      subject: 'kanji', grade: 3, mode: 'test', problemIds: ['k3-003', 'k3-004'],
+      gradedRecordId: '', createdAt: '2026-12-19T02:00:00Z', updatedAt: '2026-12-19T02:00:00Z',
+    };
+    let prints = [p1, p2];
+    assert.equal(K.activePrints(prints, { childId: 'p2' }).length, 2);
+    assert.equal(K.nextPrintNumber(prints, 'p2', 'kanji'), 3);
+    assert.equal(K.pendingPrintProblemIds(prints, [], 'p2', '2026-12-19', C, { subject: 'kanji', grade: 3 }).printCount, 2);
+
+    // Cancel p2 (logical delete)
+    const cancelled = Object.assign({}, p2, { deleted: true, updatedAt: '2026-12-19T02:05:00Z' });
+    prints = K.mergeById(prints, [cancelled], 'updatedAt');
+
+    assert.deepEqual(K.activePrints(prints, { childId: 'p2' }).map((p) => p.id), ['p_20261219_AAA1']);
+    assert.equal(K.nextPrintNumber(prints, 'p2', 'kanji'), 2); // No.2 is freed!
+    const pendAfterCancel = K.pendingPrintProblemIds(prints, [], 'p2', '2026-12-19', C, { subject: 'kanji', grade: 3 });
+    assert.equal(pendAfterCancel.printCount, 1);
+    assert.equal(pendAfterCancel.problemIds.has('k3-003'), false);
+
+    // Re-printing the cancelled sheet cleanly restores it without deleted flag
+    const reRecorded = Object.assign({}, p2, { updatedAt: '2026-12-19T02:10:00Z' });
+    prints = K.mergeById(prints, [reRecorded], 'updatedAt');
+    assert.equal(K.activePrints(prints, { childId: 'p2' }).length, 2);
+    assert.equal(K.nextPrintNumber(prints, 'p2', 'kanji'), 3);
+  });
+
+  it('isPrintGraded reflects active records and deleted records accurately', () => {
+    const p = { id: 'p_1', code: 'A7K3', gradedRecordId: '' };
+    assert.equal(K.isPrintGraded(p, []), false);
+    assert.equal(K.isPrintGraded(p, [{ id: 'r_1', printId: 'p_1', printCode: 'A7K3', mode: 'test' }]), true);
+    assert.equal(K.isPrintGraded(p, [{ id: 'r_1', printId: 'p_1', printCode: 'A7K3', mode: 'test', deleted: true }]), false);
+
+    const pLinked = { id: 'p_2', code: 'B8K4', gradedRecordId: 'r_2' };
+    assert.equal(K.isPrintGraded(pLinked, []), true);
+    assert.equal(K.isPrintGraded(pLinked, [{ id: 'r_2', printId: 'p_2', printCode: 'B8K4', mode: 'test', deleted: true }]), false);
+  });
+});
