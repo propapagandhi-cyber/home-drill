@@ -4,7 +4,7 @@
  * Pure logic lives in core.js; defaults live in config.js; cloud I/O lives in ghstore.js & sync.js.
  */
 (() => {
-  const VERSION = '1.12（2026-12-19）';
+  const VERSION = '1.13（2026-12-19）';
   const C = DrillConfig;
   const K = DrillCore;
   const L = GHStore.Layout;
@@ -125,6 +125,7 @@
 
   // Quick-log state (2-A: print-free subject recording)
   const quickOpts = {
+    childId: '',
     date: '',
     subject: 'kanji',
     sheets: 1,
@@ -845,7 +846,7 @@
   }
 
   async function saveQuickRecord() {
-    const ch = child();
+    const ch = settings.children.find((c) => c.id === quickOpts.childId) || child();
     const dt = K.isDate(quickOpts.date) ? quickOpts.date : today();
     const yr = Number(dt.slice(0, 4));
     const sheets = Math.max(1, Math.min(10, Math.round(Number(quickOpts.sheets) || 1)));
@@ -896,9 +897,11 @@
     }
 
     rejudgeFrom(dt);
+    selChildId = ch.id;
+    save(LS.sel, selChildId);
     quickOpts.score = '';
     quickOpts.comment = '';
-    toast(`${K.subjectName(record.subject, C)} ${sheets}枚を記録しました！`);
+    toast(`${ch.name} の ${K.subjectName(record.subject, C)} ${sheets}枚を記録しました！`);
     view = 'album';
     renderAll();
     window.scrollTo(0, 0);
@@ -2186,33 +2189,30 @@
     });
   }
 
-  // ---------- Render: Header Child Bar ----------
-  function renderChildBar() {
-    const bar = $('child-bar');
-    bar.textContent = '';
-    for (const c of settings.children) {
+  // ---------- Render: In-Tab Child Subtabs (Print & Album tabs) ----------
+  function buildChildSubtabs() {
+    return h('div', { class: 'child-subtabs no-print', role: 'tablist', 'aria-label': '子どもを選ぶ' }, settings.children.map((c) => {
       const active = c.id === child().id;
-      bar.append(
-        h('button', {
-          type: 'button',
-          class: `child-pill${active ? ' active' : ''}`,
-          style: { '--kid-color': colorVar(c) },
-          'aria-selected': String(active),
-          onclick: () => {
-            selChildId = c.id;
-            save(LS.sel, selChildId);
-            printOpts.grade = c.grade || 1;
-            printOpts.unit = '';
-            currentSheet = buildSheet(printOpts);
-            renderAll();
-          },
-        }, [
-          h('span', { class: 'dot' }),
-          h('span', { text: c.name }),
-          h('span', { class: 'grade-tag', text: `小${c.grade}` }),
-        ]),
-      );
-    }
+      return h('button', {
+        type: 'button',
+        class: `child-pill${active ? ' active' : ''}`,
+        style: { '--kid-color': colorVar(c) },
+        role: 'tab',
+        'aria-selected': String(active),
+        onclick: () => {
+          selChildId = c.id;
+          save(LS.sel, selChildId);
+          printOpts.grade = c.grade || 1;
+          printOpts.unit = '';
+          currentSheet = buildSheet(printOpts);
+          renderAll();
+        },
+      }, [
+        h('span', { class: 'dot' }),
+        h('span', { text: c.name }),
+        h('span', { class: 'grade-tag', text: `小${c.grade}` }),
+      ]);
+    }));
   }
 
   // ---------- Render: A4 Print Sheet Builder & Viewer Modal (v1.12) ----------
@@ -2759,6 +2759,7 @@
       ])
       : null;
 
+    root.append(buildChildSubtabs());
     root.append(h('section', { class: 'card no-print' }, [
       h('div', { class: 'row-between', style: { 'margin-bottom': '10px' } }, [
         h('h2', { style: { margin: 0 }, text: `${ch.name} のプリント作成` }),
@@ -2911,8 +2912,12 @@
       ]));
 
       // Quick-log card (2-A: print-free subject recording)
-      const qChild = child();
+      if (!settings.children.some((c) => c.id === quickOpts.childId)) quickOpts.childId = child().id;
       if (!K.isDate(quickOpts.date)) quickOpts.date = today();
+      const qChildSel = h('select', {
+        'aria-label': 'かんたん記録の子ども',
+        onchange: (e) => { quickOpts.childId = e.target.value; },
+      }, settings.children.map((c) => h('option', { value: c.id, text: `${c.name}（小${c.grade}）`, selected: c.id === quickOpts.childId })));
       const qDateIn = h('input', {
         type: 'date',
         value: quickOpts.date,
@@ -2935,9 +2940,10 @@
       });
 
       root.append(h('section', { class: 'card' }, [
-        h('h2', { text: `かんたん記録（印刷なし・${qChild.name}）` }),
+        h('h2', { text: 'かんたん記録（印刷なし・市販ドリル等）' }),
         h('p', { class: 'muted', text: '市販ドリルや印刷していない学習を科目つきで記録します。習慣きろく（Routine）とお小遣いにも自動反映されます。' }),
         h('div', { class: 'form-grid' }, [
+          h('div', { class: 'field' }, [h('label', { text: '子ども' }), qChildSel]),
           h('div', { class: 'field' }, [h('label', { text: '学習日' }), qDateIn]),
           h('div', { class: 'field' }, [h('label', { text: '科目' }), qSubjSel]),
           h('div', { class: 'field' }, [h('label', { text: '枚数' }), qSheetsSel]),
@@ -3238,6 +3244,7 @@
       ]);
     });
 
+    root.append(buildChildSubtabs());
     root.append(h('section', { class: 'card' }, [
       h('div', { class: 'row-between' }, [
         h('h2', { style: { margin: 0 }, text: `今週のがんばり＆お小遣い（${md(curMon)}〜${md(K.addDays(curMon, 6))}）` }),
@@ -3619,7 +3626,6 @@
   }
 
   function renderAll() {
-    renderChildBar();
     renderSync();
     renderTabs();
     renderMain();
